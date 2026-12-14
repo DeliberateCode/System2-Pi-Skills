@@ -93,24 +93,28 @@ Progress names the model at consultation or pass start; child output isn't strea
 
 A consultation returns `completed` with the assessment, `failed` with a reason, or `cancelled`. A completed response is advice, not proof.
 
-Loops count worker launches, not checks. Passes receive the original assignment plus the latest summary and check evidence. Only the final response counts: one JSON object, bare or JSON-fenced, with `status` (`complete`, `continue` or `blocked`), string `summary` and a nonblank string `blocker` if blocked. Malformed or blocked reports stop without checking. Otherwise the fixed check, if supplied, runs once after each worker exits, with no preflight.
+Loops count worker launches, not checks. Every worker receives the original assignment. If you supply a check, each worker sees the exact `command` and literal `args` in order as fixed acceptance context, not the timeout. Later passes receive the latest summary and check evidence separately.
+
+Only the final response counts: one JSON object, bare or JSON-fenced, with `status` (`complete`, `continue` or `blocked`), string `summary` and a nonblank string `blocker` if blocked. Malformed or blocked reports stop without checking. Otherwise only the caller runs the fixed check, if supplied, once after each worker exits, with no preflight.
 
 | Loop outcome | Evidence |
 | --- | --- |
 | `check_passed` | `complete` and the named check exited zero on that pass. Only that check passed. |
 | `worker_reported_complete` | `complete` **without an executable check**. Review the edits yourself. |
 | `limit_reached` | No attempts remain. An ordinary nonzero check or `continue` (even with exit zero) would otherwise start another pass. |
-| `blocked` | The worker named a missing prerequisite or decision. |
-| `failed` | Setup, execution, protocol, timeout, output cap or a recognized check launch or credential error stopped the run. |
+| `blocked` | The worker explicitly reported `blocked` and named a missing prerequisite or decision. |
+| `failed` | A setup, launch, execution or protocol error, timeout or output cap stopped the run. |
 | `cancelled` | The caller stopped the run. No further check or pass starts. |
 
-Look for the selected model, attempts, summary and any blocker or diagnostic. The latest `check` includes `command`, not its arguments, and may include `code` and `diagnostic`. Name the full check from the original call (e.g. `node --test tests/parser.test.mjs`). Evidence may predate a failure or blocker. Diagnostic classification and redaction are best effort: ambiguous nonzero exits may trigger another pass. Keep secrets out of inputs and output.
+A nonzero check exit with a message like `Invalid API key` is evidence for the next available repair pass, not proof of missing credentials.
+
+Look for the selected model, attempts, summary and any blocker or diagnostic. The latest `check` includes `command`, not its arguments, and may include `code` and `diagnostic`. Name the full check from the original call (e.g. `node --test tests/parser.test.mjs`). Evidence may predate a failure or blocker. Redaction is best effort: it targets patterns such as private key blocks and authentication headers, not ordinary assignments like `token = lexer.next()`. Keep secrets out of inputs (including check arguments) and output.
 
 ## Boundaries and recovery
 
 - **One writer.** Each `--no-session` worker inherits the same canonical working directory, agent directory, environment and applicable context. No alternate `cwd` or resumable loop. Wait before assigning another writer: the overlap guard covers one extension instance only. Failure, cancellation and unloading don't undo edits.
 - **Tools, not a sandbox.** Consult selects `read`, `grep`, `find`, `ls`; loops add `edit`, `write`, `bash`. Neither gets MCP tools or resources, `codemode`, `tool_search`, `subagent` or the utilities. Trusted extensions can still run code or alter behavior. Scope doesn't confine filesystem access.
-- **Parent restrictions.** Missing, explicitly denied or visibly overridden required built-ins prevent launch. Workers can use `grep`, `find` and `ls` when they're off by default. A removal recorded on the current session branch blocks launch until the tool is active again. The runner also detects withdrawals of tools it saw active on that branch at session start or before a worker, but can miss unrecorded changes between checks.
+- **Parent restrictions.** A plain `--tools` allowlist overrides `defaultTools`, `--no-tools` and `--no-builtin-tools`. A modifier-only list adjusts the defaults or starts with no built-ins under either disabling flag. Missing, excluded or visibly overridden required built-ins prevent launch. Workers can use `grep`, `find` and `ls` when they're merely off by default. A removal recorded on the current session branch blocks launch until the tool is active again. The runner also detects withdrawals of tools it saw active on that branch at session start or before a worker, but can miss unrecorded changes between checks.
 - **Trust.** Workers reuse established trust only for the same protected project, otherwise `--no-approve`. The runner saves no trust decisions. It rechecks directories, trust, whether protected resources exist and enabled filesystem extension entries before launch, not file contents or subsequent changes. Review changes before reloading. Context files can load without trust.
 - **Configuration.** Use the Pi CLI with normal provider and policy configuration. Workers support local resource paths, discovery and context restrictions, offline mode and model scope. Missing resources, inline CLI keys, transient system prompts, unknown extension flags or nonlocal transient sources can prevent dispatch. If a `No models match pattern` warning could refer to the selected model, the runner returns `failed` even if the worker answered.
 - **Finite input and output.** Assignments travel as JSON data in one prompt argument; envelopes over 64 KiB use a private temporary `@file` removed during cleanup. OS argument, memory and model context limits still apply. Each worker and check has a separate 16 MiB combined stdout/stderr cap; overflow fails the run. Returned assessments are shortened after 32,768 UTF-16 units, summaries and diagnostics after 2,048, check names after 256. Parent sessions can retain tool inputs and results.

@@ -61,6 +61,22 @@ test("JSONL recovery: final assistant answer survives context-only notices; spli
   }
 });
 
+test("parser assignments and annotations survive consultation and continue summaries within bounds", async () => {
+  const text = "src/parser.ts:42 — token = lexer.next() runs only before the loop, so the parser repeats the same token forever. Move it inside the loop.\n" +
+    "The password: string annotation does not validate the input.\n" +
+    "cookie: ()=>string; // returns the session identifier\n" +
+    "  cookie: string; // not validated\nauthorization: boolean;\n";
+  const raw = `\x1b[31m${text}\x1b[0m\x07` + "x".repeat(33000);
+  const f = await fake([answer(raw), report("continue", raw), complete]);
+  const result = await f.consult();
+  assert.equal(result.outcome, "completed");
+  assert.equal((await f.loop()).outcome, "worker_reported_complete");
+  const summary = assignment(f.calls[2]).evidence.summary;
+  assert.deepEqual([result.response, summary].map(value => value.slice(0, text.length + 1)), [text + "x", text + "x"]);
+  assert.equal(result.response.slice(32768), "… [shortened]");
+  assert.equal(summary.slice(2048), "… [shortened]");
+});
+
 test("no success from broken framing, stale completion, wrong identity or partial output", async () => {
   const last = assistant("partial"), done = answer("partial");
   for (const [reply, reason] of [
@@ -120,7 +136,7 @@ test("only the final completed assistant report controls the loop; malformed and
 test("last pass: cross both worker statuses with absent, zero and ordinary nonzero checks", async () => {
   for (const status of ["complete", "continue"]) {
     for (const code of [null, 0, 1]) {
-      const f = await fake([report(status), { ...ok, code, stderr: "rejects invalid credentials" }]);
+      const f = await fake([report(status), { ...ok, code, stderr: "authentication required" }]);
       const r = await f.loop({ ...task, maxPasses: 1, ...code !== null && { check } });
       const expected = status === "continue" || code === 1 ? "limit_reached" :
         code === 0 ? "check_passed" : "worker_reported_complete";
@@ -128,6 +144,8 @@ test("last pass: cross both worker statuses with absent, zero and ordinary nonze
       assert.equal(r.attempts, 1);
       assert.equal(f.calls.length, code === null ? 1 : 2);
       assert.equal(r.check?.code, code ?? undefined);
+      if (code === null) assert.deepEqual(assignment(f.calls[0]), task);
+      else assert.equal(f.calls[1].opts.timeout, 300000);
       if (expected === "worker_reported_complete") assert.match(r.text, /no executable/i);
       if (expected === "check_passed") assert.match(r.text, /verify.*exit 0/);
     }
@@ -135,7 +153,8 @@ test("last pass: cross both worker statuses with absent, zero and ordinary nonze
 });
 
 test("fixed argv, bounded latest evidence and original task through failing, passing-continue and complete passes", async () => {
-  const params = structuredClone({ ...task, context: "evidence", check });
+  const acceptance = { ...check, args: [...check.args, " ' \" \\ $HOME `date`\n漢字 🧩\r\n "] };
+  const params = structuredClone({ ...task, context: "evidence", check: { ...acceptance, timeoutSeconds: 7 } });
   const f = await fake([
     () => {
       params.check.command = "changed";
@@ -143,7 +162,10 @@ test("fixed argv, bounded latest evidence and original task through failing, pas
       params.task = "changed";
       return report("complete", "first");
     },
-    { ...ok, code: 1, stderr: "failed\ntoken=private\n" + "a".repeat(5000) },
+    { ...ok, code: 1, stderr: "failed: secret = lookup() returned null\nAuthorization: Basic synthetic-private\n" +
+      "log: Authorization: Basic synthetic-private\nCookie: session=synthetic-private\n" +
+      '{"Authorization":"Basic synthetic-auth"}\n{"Cookie":"session=synthetic-cookie"}\n' +
+      '{"X-Api-Key":"synthetic-key"}\n--password=synthetic-password\n--token synthetic-token\n' + "a".repeat(5000) },
     report("continue", "remaining"), { ...ok, stdout: "passed" }, report("complete", "done"), ok,
   ]);
   const r = await f.loop(params);
@@ -158,17 +180,20 @@ test("fixed argv, bounded latest evidence and original task through failing, pas
     assert.equal(worker.command, process.execPath);
     assert.ok(worker.args.includes("--no-session"));
     assert.equal(worker.opts.timeout, 900000);
-    assert.equal(verify.command, check.command);
-    assert.deepEqual(verify.args, check.args);
-    assert.deepEqual(verify.opts, { ...worker.opts, timeout: 300000 });
+    assert.equal(verify.command, acceptance.command);
+    assert.deepEqual(verify.args, acceptance.args);
+    assert.deepEqual(verify.opts, { ...worker.opts, timeout: 7000 });
     const { evidence, ...original } = assignment(worker);
-    assert.deepEqual(original, { ...task, context: "evidence" });
+    assert.deepEqual(original, { ...task, context: "evidence", acceptance });
     assert.doesNotMatch(worker.args.at(-1), /private|parent context|message_end/i);
     if (i === 0) assert.equal(evidence, undefined);
     if (i === 1) {
       assert.equal(evidence.summary, "first");
       assert.equal(evidence.check.code, 1);
-      assert.match(evidence.check.diagnostic, /failed/);
+      assert.deepEqual(evidence.check.diagnostic.split("\n", 4), [
+        "failed: secret = lookup() returned null", "[redacted]", "log: [redacted]", "[redacted]",
+      ]);
+      assert.doesNotMatch(evidence.check.diagnostic, /synthetic-/);
       assert.ok(evidence.check.diagnostic.length < 2100);
     }
     if (i === 2) assert.deepEqual(evidence, { summary: "remaining", check: { command: "verify", code: 0, diagnostic: "passed" } });
@@ -178,14 +203,11 @@ test("fixed argv, bounded latest evidence and original task through failing, pas
   assert.equal(exhausted.calls.length, 3);
 });
 
-test("known launch or credential failures stop immediately, unlike ordinary check failure", async () => {
+test("known launch failures stop immediately, unlike authentication text in a check failure", async () => {
   for (const [response, reason] of [
     [new Error("private"), /launch failed/],
     [{ ...ok, code: 1, stderr: "spawn verify ENOENT" }, /ENOENT/],
     [{ ...ok, code: 1, stderr: "Error: spawn verify EACCES" }, /EACCES/],
-    [{ ...ok, code: 1, stdout: "error: unable to locate credentials" }, /credentials/],
-    [{ ...ok, code: 253, stderr: 'Unable to locate credentials. You can configure credentials by running "aws configure".' }, /credentials/],
-    [{ ...ok, code: 1, stderr: "authentication required" }, /credentials/],
   ]) {
     const f = await fake([more, response]);
     const result = await f.loop({ ...task, check });
@@ -195,25 +217,30 @@ test("known launch or credential failures stop immediately, unlike ordinary chec
     assert.equal(result.attempts, 1);
     assert.equal(f.calls.length, 2);
   }
-  for (const stderr of [
-    "not ok 1 - authentication required for anonymous requests",
-    "FAIL handles missing API key",
-    'AssertionError: expected "spawn verify ENOENT"',
-    `AssertionError: expected 'Unable to locate credentials. You can configure credentials by running "aws configure".'`,
+  for (const [code, stderr, stdout = ""] of [
+    [1, "Invalid API key"],
+    [1, "", "error: unable to locate credentials"],
+    [253, 'Unable to locate credentials. You can configure credentials by running "aws configure".'],
+    [1, "authentication required"],
+    [1, "not ok 1 - authentication required for anonymous requests"],
+    [1, "FAIL handles missing API key"],
+    [1, 'AssertionError: expected "spawn verify ENOENT"'],
+    [1, `AssertionError: expected 'Unable to locate credentials. You can configure credentials by running "aws configure".'`],
   ]) {
-    const f = await fake([complete, { ...ok, code: 1, stderr }, complete, ok]);
+    const f = await fake([complete, { ...ok, code, stderr, stdout }, complete, ok]);
     const result = await f.loop({ ...task, check });
     assert.equal(result.outcome, "check_passed", result.text);
     assert.equal(result.attempts, 2);
     assert.equal(f.calls.length, 4);
-    assert.deepEqual(assignment(f.calls[2]).evidence.check, { command: check.command, code: 1, diagnostic: stderr });
+    assert.deepEqual(assignment(f.calls[2]).evidence.check, { command: check.command, code, diagnostic: stderr || stdout });
   }
 });
 
 test("worker and check deadlines and combined output cap terminate without parsing a successful prefix", async () => {
   for (const checking of [false, true]) {
     for (const truncated of [false, true]) {
-      const failure = { ...complete, code: 143, killed: true, truncated, stderr: "token=private\n" + "x".repeat(5000) };
+      const stderr = "-----BEGIN PRIVATE KEY-----\nsynthetic-private\n-----END PRIVATE KEY-----\n" + "x".repeat(5000);
+      const failure = { ...complete, code: 143, killed: true, truncated, stderr };
       const f = await fake(checking ? [complete, failure] : [failure]);
       const result = await f.loop({ ...task, workerTimeoutSeconds: 2, check: { ...check, timeoutSeconds: 3 } });
       assert.equal(result.outcome, "failed");

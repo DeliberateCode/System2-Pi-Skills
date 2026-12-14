@@ -155,6 +155,31 @@ test("missing, fuzzy, unavailable, ambiguous, virtual and scoped-out models neve
   }
 });
 
+for (const startup of [[], ["--no-tools"], ["--no-builtin-tools"]]) {
+  test(`tool precedence: a plain allowlist replaces ${startup[0] ?? "defaultTools"}`, async () => {
+    const flags = [...startup, "--tools", inspection + "," + utilities[0]];
+    const parent = probe([project], "", flags).after;
+    const settings = startup.length ? {} : { defaultTools: ["-ls"] };
+    const f = await fake([answer("ok")], { flags, parent, settings });
+    const result = await f.consult();
+    assert.equal(result.outcome, "completed", result.reason);
+    assert.equal(f.calls.length, 1);
+  });
+}
+
+test("tool precedence: modifiers must enable every required built-in from an empty start", async () => {
+  for (const addLs of [true, false]) {
+    const flags = ["--no-builtin-tools", "--tools", `+read,+grep,+find,+${utilities[0]}${addLs ? ",+ls" : ""}`];
+    const parent = probe([project], "", flags).after;
+    assert.equal(parent.active.includes("ls"), addLs);
+    const f = await fake([answer("ok")], { flags, parent });
+    const result = await f.consult();
+    assert.equal(result.outcome, addLs ? "completed" : "failed", result.reason);
+    if (!addLs) assert.match(result.reason, /\bls\b/);
+    assert.equal(f.calls.length, addLs ? 1 : 0);
+  }
+});
+
 test("refuse specialist callers, incompatible tools and unreproducible transient controls", async () => {
   const override = probe([], "override");
   assert.notEqual(override.after.all.find(t => t.name === "read").sourceInfo.source, "builtin");

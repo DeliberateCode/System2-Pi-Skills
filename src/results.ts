@@ -15,8 +15,9 @@ export function excerpt(value: string, limit = 2048): string {
   const text = stripVTControlCharacters(value)
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")
     .replace(/-----BEGIN [^-\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\n]*PRIVATE KEY-----|$)/g, "[redacted]")
-    .replace(/(?:authorization|cookie|api[ _-]?key|access[ _-]?key|token|password|secret(?:[ _-]?key)?)["']?[ \t]*[:=][^\n]*/gi, "[redacted]")
-    .replace(/--(?:api[_-]?key|token|password|secret)\s+[^\n]+/gi, "[redacted]")
+    .replace(/["']?\bauthorization["']?[ \t]*:[ \t]*["']?(?:basic|bearer|digest|token|apikey)[ \t]+[\w.+/~-][^\n]*/gi, "[redacted]")
+    .replace(/["']?\b(?:cookie["']?[ \t]*:[ \t]*["']?[\w!#$%&'*+.^`|~-]+=|x-api-key["']?[ \t]*:)[^\n]*/gi, "[redacted]")
+    .replace(/--(?:api[_-]?key|token|password|secret)(?:=|\s+)[^\n]+/gi, "[redacted]")
     .replace(/\b(?:bearer\s+|sk-|gh[pousr]_|github_pat_)[\w.+/=-]+|:\/\/[^\s/]+@/gi, "[redacted]")
     .trim();
   return text.length > limit ? `${text.slice(0, limit)}… [shortened]` : text;
