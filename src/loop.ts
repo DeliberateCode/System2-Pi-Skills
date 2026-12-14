@@ -23,21 +23,13 @@ async function check(run: Run, spec: NonNullable<Loop["check"]>, evidence: Evide
   evidence.check = { command: excerpt(command, 256) };
   const { code, stdout, stderr } = await execute(run, "Check", command, [...args], timeoutSeconds);
   evidence.check.code = code;
-  const output = `${stderr}\n${stdout}`;
-  if (code !== 0) {
+  if (code === 1 && !stdout) {
     const launchError = /^(?:Error: )?spawn (.+) (ENOENT|EACCES|EPERM|ENOEXEC|ENOTDIR|E2BIG|EMFILE|ENFILE)$/s.exec(stderr);
-    if (code === 1 && !stdout && launchError?.[1] === command) {
+    if (launchError?.[1] === command) {
       throw new Failure(`Check could not start: ${launchError[2]}.`, stderr);
     }
-    // Match the opening sentence only: remediation may follow, but test names and quotes are not diagnostics.
-    const [diagnostic] = output.trim().replace(/^(?:error|fatal):[ \t]*/i, "").split(/\.(?:\s|$)/, 1);
-    if (/^(?:unable|failed) to (?:locate|access|load) credentials$/i.test(diagnostic) ||
-        /^(?:missing|no|inaccessible|invalid) (?:api[ _-]?key|credentials)(?: found)?$/i.test(diagnostic) ||
-        /^(?:credentials (?:are )?(?:unavailable|not found|inaccessible)|authentication required)$/i.test(diagnostic)) {
-      throw new Failure("Check requires unavailable credentials. Resolve authentication before retrying.");
-    }
   }
-  evidence.check.diagnostic = excerpt(output) || undefined;
+  evidence.check.diagnostic = excerpt(`${stderr}\n${stdout}`) || undefined;
   return code === 0;
 }
 

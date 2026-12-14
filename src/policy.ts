@@ -82,21 +82,21 @@ export function workerArgs(pi: ExtensionAPI, ctx: ExtensionContext, base: Sessio
   const all = pi.getAllTools();
   const active = pi.getActiveTools();
   const expectedInspection = observeInspection(ctx, active, base.observedInspection);
-  const allowlist = base.tools && !base.tools.some(t => /^[+-]/.test(t));
-  const entries = [...(settings.defaultTools ?? []), ...(base.tools ?? [])];
+  const allowlist = base.tools?.some(t => /^[+-]/.test(t)) ? undefined : base.tools;
+  const defaults = allowlist || base.noTools ? [] : settings.defaultTools ?? [];
+  const entries = [...defaults, ...(base.tools ?? [])];
   for (const name of tools) {
     const source = all.find(tool => tool.name === name)?.sourceInfo;
     if (source?.source !== "builtin" || source.path !== `builtin:${name}`) {
       throw new Failure(`Required built-in ${name} is missing or overridden. Cannot guarantee worker tool selection.`);
     }
     const lastAdd = entries.lastIndexOf(`+${name}`);
-    const removed = entries.lastIndexOf(`-${name}`) > lastAdd;
+    const disabled = allowlist ? !allowlist.some(t => matchesTool(t, name)) :
+      (base.noTools && lastAdd < 0) || entries.lastIndexOf(`-${name}`) > lastAdd;
     // A CLI allowlist activates every matching built-in, even when matched by a wildcard.
-    const expectedActive = allowlist || lastAdd >= 0 || entries.includes(name) ||
+    const expectedActive = !!allowlist || lastAdd >= 0 || defaults.includes(name) ||
       expectedInspection.has(name) || !defaultOff.includes(name);
-    if (base.noTools || removed || (expectedActive && !active.includes(name)) ||
-        base.excluded.some(t => matchesTool(t, name)) ||
-        (allowlist && !base.tools?.some(t => matchesTool(t, name)))) {
+    if (disabled || (expectedActive && !active.includes(name)) || base.excluded.some(t => matchesTool(t, name))) {
       throw new Failure(`Parent tool restrictions prevent using ${name}.`);
     }
   }
