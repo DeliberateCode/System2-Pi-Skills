@@ -13,6 +13,9 @@ export function probe(packages = [], mode = "", tools = []) {
     const cwd = join(dir, "work");
     const agent = join(dir, "agent");
     const output = join(dir, "probe.json");
+    const inquiry = mode === "expandInquiry" ? {
+      PROBE_ROOT: resolve(packages[0]), PROBE_REQUEST: "Should we reschedule the 07:45 ferry survey?",
+    } : undefined;
     mkdirSync(cwd);
     const run = spawnSync("pi", [
       "--offline", "--no-approve", "--no-session", "--no-context-files", "--mode", "json",
@@ -20,7 +23,9 @@ export function probe(packages = [], mode = "", tools = []) {
       ...packages.flatMap(path => ["-e", resolve(path)]), "-e", join(import.meta.dirname, "fixtures/probe.ts"),
     ], {
       cwd, encoding: "utf8", timeout: 20000, input: "",
-      env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, PROBE_FILE: output, PROBE_MODE: mode,
+      env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, TMP: dir, TEMP: dir,
+        npm_config_cache: join(dir, "npm"), XDG_CACHE_HOME: join(dir, "cache"),
+        PROBE_FILE: output, PROBE_MODE: mode, ...inquiry,
         PROBE_NODE: process.execPath, PROBE_SERVER: join(import.meta.dirname, "fixtures/mcp.mjs") },
     });
     if (run.error) throw run.error;
@@ -30,6 +35,12 @@ export function probe(packages = [], mode = "", tools = []) {
     assert.doesNotMatch(run.stdout, /"type":"(?:agent_start|tool_execution_start|entry_appended)"/);
     const result = JSON.parse(readFileSync(output, "utf8"));
     assert.equal(result.agentDir, agent);
+    if (inquiry) {
+      assert.deepEqual(result.expansion, {
+        name: "deliberate-inquiry", location: join(inquiry.PROBE_ROOT, "skills/deliberate-inquiry/SKILL.md"),
+        userMessage: inquiry.PROBE_REQUEST,
+      });
+    }
     assert.deepEqual(result.custom, []);
     assert.equal(existsSync(join(agent, "trust.json")), false);
     assert.deepEqual(readdirSync(cwd), []);
@@ -41,14 +52,23 @@ export function probe(packages = [], mode = "", tools = []) {
   }
 }
 
-export function verifyLoad(dir, system2, requireSkills = true) {
+export function verifyLoad(dir, system2) {
   const packages = system2 ? [system2] : [];
   const baseline = probe(packages);
-  const actual = probe([...packages, dir]);
+  const actual = probe([...packages, dir], system2 ? "" : "expandInquiry");
   const { active, all } = actual.after;
+  assert.match(actual.version, /^\d+\.\d+\.\d+/);
+  assert.equal(actual.version, baseline.version);
   assert.deepEqual(actual.model, baseline.model);
-  assert.deepEqual(actual.commands.filter(([name]) => !["skill:consult", "skill:stateless-loop"].includes(name)), baseline.commands);
   assert.deepEqual(actual.settings, baseline.settings);
+  assert.notEqual(actual.settings.enableSkillCommands, false);
+  const names = ["consult", "deliberate-inquiry", "stateless-loop"];
+  const expected = names.map(name => [`skill:${name}`, "skill", resolve(dir, "skills", name, "SKILL.md")]);
+  const ours = ([name]) => expected.some(([id]) => id === name);
+  assert.deepEqual(actual.commands.filter(ours).sort(), expected);
+  assert.deepEqual(actual.commands.filter(c => !ours(c)), baseline.commands);
+  assert.ok(active.includes("read") || active.includes("bash"));
+  assert.deepEqual(actual.advertised.toSorted(), [...baseline.advertised, ...names].sort());
   assert.deepEqual(active, [...baseline.after.active, ...utilities].sort());
   assert.deepEqual(all.filter(t => !utilities.includes(t.name)), baseline.after.all);
   for (const name of utilities) {
@@ -56,16 +76,9 @@ export function verifyLoad(dir, system2, requireSkills = true) {
     assert.equal(tool.exposure, "model-only");
     assert.equal(tool.sourceInfo.path, resolve(dir, "extensions/index.ts"));
   }
-  if (requireSkills) {
-    assert.deepEqual(actual.advertised, ["consult", "stateless-loop"]);
-    for (const name of actual.advertised) {
-      assert.deepEqual(actual.commands.find(c => c[0] === `skill:${name}`),
-        [`skill:${name}`, "skill", resolve(dir, "skills", name, "SKILL.md")]);
-    }
-  }
   assert.equal(actual.specialist, baseline.specialist);
   if (system2) {
-    assert.ok(baseline.specialistAdvertised && actual.specialistAdvertised);
+    assert.ok(baseline.advertised.includes("system2-role-test-engineer"));
     assert.match(actual.specialist, /Read the role SKILL.md identified in the handoff before acting\./);
     assert.ok(active.includes("subagent"));
     assert.equal(all.filter(t => t.name === "subagent").length, 1);
@@ -76,7 +89,7 @@ export function verifyLoad(dir, system2, requireSkills = true) {
     assert.equal(actual.specialist, undefined);
     assert.ok(!active.includes("subagent"));
   }
-  console.log(`Pi ${actual.version}${system2 ? " with System2" : ""}: ${active.join(", ")}; skills: ${actual.advertised.join(", ") || "not yet packaged"}`);
+  console.log(`Pi ${actual.version}${system2 ? " with System2" : ""} (${actual.agentDir}): ${active.join(", ")}`);
 }
 
 if (import.meta.main) {

@@ -1,6 +1,8 @@
 # System2-Pi-Skills
 
-**`/skill:consult`** gets a fresh, inspection-only opinion. **`/skill:stateless-loop`** runs successive fresh workers on one authorized change. They share your files, not conversation history. A loop can edit files and run commands.
+**`/skill:deliberate-inquiry`** helps you decide whether a proposed approach solves the right problem. It works in your current conversation without requiring a worker.
+
+**`/skill:consult`** gets a fresh, inspection-only opinion. **`/skill:stateless-loop`** runs successive fresh workers on one authorized change. Their workers share your files, not conversation history. A loop can edit files and run commands.
 
 ## Load the package
 
@@ -32,13 +34,37 @@ Local paths load in place.
 
 By default, `pi install` adds the package to your personal Pi settings. For either source, add `--local` to install only for the current project. Project settings require project trust.
 
-Start `pi` or use `/reload`. If either skill is missing from the `/` menu, check startup warnings, duplicate names, resource filters and `enableSkillCommands`. Load the package root, not just the skills.
+Start `pi` or use `/reload`. If a skill is missing from the `/` menu, check startup warnings, duplicate names, resource filters and `enableSkillCommands`. Load the package root for the worker tools.
 
 To unload, omit `-e` or run `pi remove` with the same source and scope you installed, then restart. For example, use `pi remove git:github.com/DeliberateCode/System2-Pi-Skills` for a personal GitHub install.
 
 ## Ask in plain language
 
-Loading starts no workers. Each skill guides the parent model to turn your request into a tool call. Enter one example at a time, adapting paths and checks to your project:
+Loading starts no workers.
+
+### Check an assignment before acting
+
+Use deliberate inquiry when a mistaken assumption could change your decision. The model should resolve factual questions, challenge both your premise and its own recommendation, and bring reserved decisions to the assignment owner. Skip it for clear, low-risk work with nothing material to resolve.
+
+Type `/skill:deliberate-inquiry <request>` in Pi. Pi appends your request to the instructions. For automatic selection, Pi 1.10.0 needs `read` or `bash` to advertise the name, description and path. The model may miss the match and never load the instructions. `enableSkillCommands` controls menu visibility, not manual invocation.
+
+```text
+/skill:deliberate-inquiry Do we need a new CSV exporter? Read src/reports to see whether the existing writer can stream large files. No edits.
+
+/skill:deliberate-inquiry Does our study show faster checkout? Median time fell from 3s to 2s, but we stopped counting failed attempts. Use only these facts.
+
+/skill:deliberate-inquiry Most overnight tickets are password resets. Compare longer support hours with better self-service under our current budget. I reserve staffing decisions.
+```
+
+A configured model can work from supplied context alone. File access, research and fresh review are optional and subject to permissions. Tests need separate authorization. Share only authorized material. Saving outside the conversation requires explicit permission; Pi may retain the session.
+
+Without access, the model should explain what it can't establish and why that matters. If needed review is unavailable, expect labeled self-critique, not independent validation. At a hard stop, expect only existing findings.
+
+Inquiry neither starts nor gates System2. It doesn't replace a spec or authorize implementation. System2 can revisit the findings. We recommend that base Builders consider inquiry before choosing a workflow and specialized Builders supply domain constraints and evidence. No bots are changed.
+
+### Request a worker
+
+`consult` and `stateless-loop` guide the parent model to turn your request into a tool call. Enter one example at a time, adapting paths and checks to your project:
 
 ```text
 /skill:consult Review src/parser.ts for off-by-one errors. Cite locations and explain the impact. Use a different configured family if available.
@@ -52,7 +78,7 @@ For a diff review, supply the diff as context: the consulting worker has no shel
 
 ## Choose a worker model
 
-Both skills let you choose a model **for one invocation** without changing the model in your current Pi session. If you omit the model, the worker uses your session's current model. Every pass of a stateless loop uses the same selection, even though each pass starts a fresh worker.
+Both worker skills let you choose a model **for one invocation** without changing the model in your current Pi session. If you omit the model, the worker uses your session's current model. Every pass of a stateless loop uses the same selection, even though each pass starts a fresh worker.
 
 Run `pi --list-models` in your shell or open `/model` in Pi. Replace the example IDs below with the exact `provider/model` from your configuration, preserving spelling and case:
 
