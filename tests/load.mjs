@@ -65,8 +65,7 @@ export function verifyLoad(dir, system2) {
   const names = ["consult", "deliberate-inquiry", "stateless-loop"];
   const expected = names.map(name => [`skill:${name}`, "skill", resolve(dir, "skills", name, "SKILL.md")]);
   const ours = ([name]) => expected.some(([id]) => id === name);
-  const added = actual.commands.filter(ours).sort();
-  assert.deepEqual(added, expected);
+  assert.deepEqual(actual.commands.filter(ours).sort(), expected);
   assert.deepEqual(actual.commands.filter(c => !ours(c)), baseline.commands);
   assert.ok(active.includes("read") || active.includes("bash"));
   assert.deepEqual(actual.advertised.toSorted(), [...baseline.advertised, ...names].sort());
@@ -79,7 +78,7 @@ export function verifyLoad(dir, system2) {
   }
   assert.equal(actual.specialist, baseline.specialist);
   if (system2) {
-    assert.ok(baseline.specialistAdvertised && actual.specialistAdvertised);
+    assert.ok(baseline.advertised.includes("system2-role-test-engineer"));
     assert.match(actual.specialist, /Read the role SKILL.md identified in the handoff before acting\./);
     assert.ok(active.includes("subagent"));
     assert.equal(all.filter(t => t.name === "subagent").length, 1);
@@ -91,8 +90,6 @@ export function verifyLoad(dir, system2) {
     assert.ok(!active.includes("subagent"));
   }
   console.log(`Pi ${actual.version}${system2 ? " with System2" : ""} (${actual.agentDir}): ${active.join(", ")}`);
-  console.log("CLI advertised skill commands:", added);
-  if (!system2) console.log("SDK queued expansion (full body matched):", actual.expansion);
 }
 
 if (import.meta.main) {

@@ -25,9 +25,11 @@ Invocation, evidence, advice and readiness neither grant nor revoke permission. 
 
 ## Seek independent challenge
 
-When stakes or complexity warrant it, seek authorized independent review. Give a fresh reviewer the question, limits and minimal evidence, not your preferred verdict. Identify the review's basis and limits, including model and family if known. Fresh context alone isn't cross-family review. Weigh material objections against current facts; revise or explain rejection. Revisit for new evidence, not to chase agreement.
+Honor mandatory reviews. Seek authorized independent review when consequences, complexity or material uncertainty warrant it, even if you're confident. Before dispatch, name a concrete question or assumption to test. Choose the least costly authorized challenge that can test it. Don't seek agreement or review for its own sake.
 
-If warranted review is forbidden, unavailable or unusable, explain why, qualify readiness and, unless stopped, give a grounded countercase labeled **self-critique**, not independent validation.
+Give a fresh reviewer the question, limits and minimal evidence, not your preferred verdict. Identify the review's basis and limits, including model and family if known. Fresh context alone isn't cross-family review. Weigh material objections against current facts; revise or explain rejection. Revisit for new evidence, not to chase agreement.
+
+If warranted review is forbidden, unavailable or unusable, explain why, qualify readiness and, unless stopped, give a grounded countercase labeled **self-critique**, not independent validation. Self-critique cannot satisfy a mandatory review.
 
 Fresh agents and model-only `system2_consult` (`read`, `grep`, `find`, `ls`) are optional. Workers inherit host permissions. Consult is neither a sandbox nor approval. Skill metadata can't enforce access; `stateless-loop` can write. During System2 only the lead dispatches utilities. Specialists and leaf workers return to their caller.
 
@@ -42,4 +44,8 @@ A name alone confers no authority. Wait for the current assignment owner's expli
 
 For reserved choices, bring the owner findings, options, consequences and a reasoned recommendation. Ask for the specific decision.
 
-Stop when more inquiry is unlikely to change the decision or limits intervene. For substantive advice, give a concise, conversational brief scaled to the stakes. In the brief itself, alongside any recommendation, include the label **Inquiry Brief** and state that it is advisory, not approved requirements, a specification or authorization to act. Distinguish the ask from your interpretation. Cover boundaries, answers with sources and reasons, rejected options and why, challenges, uncertainty and owner decisions. State the refined assignment and what could proceed or remains blocked.
+Stop when more inquiry is unlikely to change the decision or limits intervene. Investigate as deeply as warranted; report only what the recipient needs to understand, decide or proceed.
+
+For substantive advice, lead with the conclusion and decisive evidence. Alongside any recommendation, include the label **Inquiry Brief** and state that it is advisory, not approved requirements, a specification or authorization to act.
+
+Flag material uncertainty and limits. Where relevant, name the owner's decision, next steps and blockers. Explain differences between the ask and your interpretation, rejected alternatives or objections only when they matter to the decision. Don't manufacture discussion to fill a template.
