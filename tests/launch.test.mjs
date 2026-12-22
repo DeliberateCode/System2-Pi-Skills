@@ -348,8 +348,7 @@ test("both generated tool selections exclude MCP, shell where forbidden, delegat
   }
 });
 
-const skills = existsSync(join(project, "skills"));
-test("package discovery preserves parent model, tools, settings and inactive workflow", () => verifyLoad(project, null, skills));
+test("package discovery and inquiry expansion preserve parent model, tools, settings and inactive workflow", () => verifyLoad(project));
 test("installed System2 retains its specialist, activation command and one unchanged subagent", {
   skip: process.env.SYSTEM2_PI_DIR ? false : "Set SYSTEM2_PI_DIR to the trusted local System2 Pi package",
-}, () => verifyLoad(project, process.env.SYSTEM2_PI_DIR, skills));
+}, () => verifyLoad(project, process.env.SYSTEM2_PI_DIR));

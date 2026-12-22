@@ -15,6 +15,7 @@
     "extensions/index.ts",
     "src/*.ts",
     "skills/consult/SKILL.md",
+    "skills/deliberate-inquiry/SKILL.md",
     "skills/stateless-loop/SKILL.md"
   ],
   "pi": {
