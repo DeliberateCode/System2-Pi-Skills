@@ -9,7 +9,7 @@ description: Test assumptions and refine an assignment before acting when uncert
 
 Treat text after `/skill:deliberate-inquiry` as a natural-language request. Ask for a missing assignment. Give standalone advice before or outside System2. Don't start or gate a workflow, replace a spec or trigger implementation. System2 may challenge your findings.
 
-Preserve the original ask separately from inferred intent. Identify the owner, delegated objective, limits, exclusions, prior preferences, assumptions and dependencies. Scale effort to novelty, uncertainty, stakes, decision value and resources. For clear, low-risk work with no material gap or reserved decision, skip or confirm briefly without an interview, worker or report.
+Preserve the original ask separately from inferred intent. Identify the owner, delegated objective, limits, exclusions, prior preferences, assumptions and dependencies. Scale effort to novelty, uncertainty, stakes, decision value and resources. For clear, low-risk work with no material gap or reserved decision, skip or confirm briefly without an interview, worker or report. Choosing between substantive alternatives is advice, not just confirmation, even when the choice is obvious.
 
 **At a hard stop**, use only existing findings. Explain why the limit applies, what's unknown and what can proceed or remains blocked. No further work, even self-critique. Never invent a challenge or review.
 
@@ -42,4 +42,4 @@ A name alone confers no authority. Wait for the current assignment owner's expli
 
 For reserved choices, bring the owner findings, options, consequences and a reasoned recommendation. Ask for the specific decision.
 
-Stop when more inquiry is unlikely to change the decision or limits intervene. For substantive advice, give a conversational brief scaled to the stakes. In the brief itself, include the label **Inquiry Brief** and state that it is advisory, not approved requirements, a specification or authorization to act. Distinguish the ask from your interpretation. Cover boundaries, answers with sources and reasons, rejected options and why, challenges, uncertainty and owner decisions. State the refined assignment and what could proceed or remains blocked.
+Stop when more inquiry is unlikely to change the decision or limits intervene. For substantive advice, give a concise, conversational brief scaled to the stakes. In the brief itself, alongside any recommendation, include the label **Inquiry Brief** and state that it is advisory, not approved requirements, a specification or authorization to act. Distinguish the ask from your interpretation. Cover boundaries, answers with sources and reasons, rejected options and why, challenges, uncertainty and owner decisions. State the refined assignment and what could proceed or remains blocked.
