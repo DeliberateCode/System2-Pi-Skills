@@ -111,7 +111,7 @@ export async function fake(replies = [], options = {}) {
     return { ...result.details, text };
   }
   return {
-    ctx, tools, calls, updates,
+    ctx, tools, calls, updates, events,
     consult: (params = question, signal) => call("system2_consult", params, signal),
     loop: (params = task, signal) => call("system2_stateless_loop", params, signal),
   };

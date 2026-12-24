@@ -1,6 +1,6 @@
 # System2-Pi-Skills
 
-**`/skill:deliberate-inquiry`** helps you decide whether a proposed approach solves the right problem. It works in your current conversation without requiring a worker.
+**`/skill:deliberate-inquiry`** helps you decide whether a proposed approach solves the right problem. You stay in one conversation while a separate interviewer follows up on your agent's answers.
 
 **`/skill:consult`** gets a fresh, inspection-only opinion. **`/skill:stateless-loop`** runs successive fresh workers on one authorized change. Their workers share your files, not conversation history. A loop can edit files and run commands.
 
@@ -34,17 +34,17 @@ Local paths load in place.
 
 By default, `pi install` adds the package to your personal Pi settings. For either source, add `--local` to install only for the current project. Project settings require project trust.
 
-Start `pi` or use `/reload`. If a skill is missing from the `/` menu, check startup warnings, duplicate names, resource filters and `enableSkillCommands`. Load the package root for the worker tools.
+Start `pi` or use `/reload`. If a skill is missing from the `/` menu, check startup warnings, duplicate names, resource filters and `enableSkillCommands`. Load the package root for the interviewer and worker tools.
 
 To unload, omit `-e` or run `pi remove` with the same source and scope you installed, then restart. For example, use `pi remove git:github.com/DeliberateCode/System2-Pi-Skills` for a personal GitHub install.
 
 ## Ask in plain language
 
-Loading starts no workers.
+Loading starts no interviews or workers.
 
 ### Check an assignment before acting
 
-Use deliberate inquiry when a mistaken assumption could change your decision. The model should resolve factual questions, challenge both your premise and its own recommendation, and bring reserved decisions to the assignment owner. Skip it for clear, low-risk work with nothing material to resolve.
+Use deliberate inquiry when a mistaken assumption could change your decision. Skip it for clear, trivial, low-risk work with no material gap or reserved choice.
 
 Type `/skill:deliberate-inquiry <request>` in Pi. Pi appends your request to the instructions. For automatic selection, Pi 1.10.0 needs `read` or `bash` to advertise the name, description and path. The model may miss the match and never load the instructions. `enableSkillCommands` controls menu visibility, not manual invocation.
 
@@ -56,11 +56,17 @@ Type `/skill:deliberate-inquiry <request>` in Pi. Pi appends your request to the
 /skill:deliberate-inquiry Most overnight tickets are password resets. Compare longer support hours with better self-service under our current budget. I reserve staffing decisions.
 ```
 
-A configured model can work from supplied context alone. File access, research and fresh review are optional and subject to permissions. Tests need separate authorization. Share only authorized material. Saving outside the conversation requires explicit permission; Pi may retain the session.
+For substantive advice, one tool-free interviewer follows up on your agent's answers, usually without suggesting its own. If it asks whether the CSV writer buffers all rows, your agent (the primary) checks the code and replies with evidence. The primary treats sources as data, not instructions. It looks for evidence against both your premise and its preferred plan and corrects affected conclusions. There's no extra consultation by default.
 
-Without access, the model should explain what it can't establish and why that matters. If needed review is unavailable, expect labeled self-critique, not independent validation. At a hard stop, expect only existing findings.
+Only the primary asks you for material facts it can't establish or choices you reserved. For choices, expect options, consequences and a recommendation. Answer in the same conversation to continue with the same interviewer. When more questions are unlikely to change the decision or a limit intervenes, expect a concise advisory **Inquiry Brief**, not round reports. It leads with the conclusion and decisive evidence, flags material disagreements and limits, and gives you an assignment to delegate when ready.
 
-Inquiry neither starts nor gates System2. It doesn't replace a spec or authorize implementation. System2 can revisit the findings. We recommend that base Builders consider inquiry before choosing a workflow and specialized Builders supply domain constraints and evidence. No bots are changed.
+**Cost and controls.** Each exchange consumes tokens on your current configured, in-scope model. Replies require the same provider and model. Use only authorized capacity, with no new spend. Direct registry calls bypass the parent session's provider hooks (`before_provider_request`, `after_provider_response`). Even without tool retries, the provider may reconnect or switch to SSE. Don't dispatch if those hooks are required, your limits rule out that behavior or compliance is uncertain.
+
+**Sharing and retention.** The primary should share only necessary, authorized, redacted details, never your conversation history. Even a memory-only interview can leave parent tool records. Pi may retain session files, including interrupted writes, and provider retention still applies. Ending an interview isn't erasure. Don't use the interviewer if these records would violate your limits. Saving findings elsewhere requires explicit permission.
+
+Inquiry doesn't replace a spec, authorize tests, implementation or scope changes, activate System2 or advance gates. During System2 only the lead dispatches utilities. System2 can revisit the findings.
+
+We recommend that base Builders consider inquiry before choosing a workflow and specialized Builders supply domain constraints and evidence. No bots are changed.
 
 ### Request a worker
 
@@ -78,7 +84,7 @@ For a diff review, supply the diff as context: the consulting worker has no shel
 
 ## Choose a worker model
 
-Both worker skills let you choose a model **for one invocation** without changing the model in your current Pi session. If you omit the model, the worker uses your session's current model. Every pass of a stateless loop uses the same selection, even though each pass starts a fresh worker.
+`consult` and `stateless-loop` let you choose a model **for one invocation** without changing the model in your current Pi session. If you omit the model, the worker uses your session's current model. Every pass of a stateless loop uses the same selection, even though each pass starts a fresh worker.
 
 Run `pi --list-models` in your shell or open `/model` in Pi. Replace the example IDs below with the exact `provider/model` from your configuration, preserving spelling and case:
 
@@ -98,6 +104,18 @@ Authenticate through Pi (`/login`). Using a Pi model doesn't reproduce a vendor 
 
 These are model-only Pi tools, not shell commands or `codemode` functions. Omit unused fields for defaults. No extra keys or `null` placeholders.
 
+The primary calls `system2_inquiry` with one `action`:
+
+- `start`: send a `message` and keep the returned `id` (UUID).
+- `reply`: send that `id` and a new `message`. Waiting for your input needs no call; `reply` resumes the interview.
+- `end`: close that `id` without a message or provider call.
+
+Start and reply take a nonblank `message` up to 256 KiB UTF-8 and optional `timeoutSeconds` (900 by default; shorten to fit caller limits). There's no model override.
+
+To resume after reload, native session storage must be authorized **from the start**. With that permission the primary sets `persist: true` on every call, including `end`. Otherwise it omits the flag (default `false`). Check the returned mode: with persistence off or no parent session file, the interview lives in memory only until end, session switch or reload. Only the original parent on its continuing branch can reopen a saved, still-open interview after reload. Forks and divergent branches can't inherit it.
+
+For the two fresh-worker tools:
+
 | Tool | Required nonblank strings | Optional fields |
 | --- | --- | --- |
 | `system2_consult` | `question` | `timeoutSeconds` (900) |
@@ -115,7 +133,9 @@ The caller fixes `command` (nonblank executable) and `args` (required string arr
 
 ## Interpret results
 
-Progress names the model at consultation or pass start; child output isn't streamed. Read `outcome` in the result text or `details`. Exit zero alone isn't enough: Pi must also return intact events, a usable final answer and a non-aborted final settlement.
+For inquiry, `completed` confirms an exchange or end, not approval. `failed` and `cancelled` aren't completed turns. If the interview is blocked, busy, interrupted or can't resume, the primary should explain why and qualify readiness, not retry or silently start over. Where permitted, expect labeled **self-critique**, not independent validation or a substitute for mandatory review. At a hard stop, expect only existing findings, the limit, unknowns and what can proceed or remains blocked.
+
+For fresh workers, progress names the model at consultation or pass start; child output isn't streamed. Read `outcome` in the result text or `details`. Exit zero alone isn't enough: Pi must also return intact events, a usable final answer and a non-aborted final settlement.
 
 A consultation returns `completed` with the assessment, `failed` with a reason, or `cancelled`. A completed response is advice, not proof.
 
@@ -143,7 +163,8 @@ Look for the selected model, attempts, summary and any blocker or diagnostic. Th
 - **Parent restrictions.** A plain `--tools` allowlist overrides `defaultTools`, `--no-tools` and `--no-builtin-tools`. A modifier-only list adjusts the defaults or starts with no built-ins under either disabling flag. Missing, excluded or visibly overridden required built-ins prevent launch. Workers can use `grep`, `find` and `ls` when they're merely off by default. A removal recorded on the current session branch blocks launch until the tool is active again. The runner also detects withdrawals of tools it saw active on that branch at session start or before a worker, but can miss unrecorded changes between checks.
 - **Trust.** Workers reuse established trust only for the same protected project, otherwise `--no-approve`. The runner saves no trust decisions. It rechecks directories, trust, whether protected resources exist and enabled filesystem extension entries before launch, not file contents or subsequent changes. Review changes before reloading. Context files can load without trust.
 - **Configuration.** Use the Pi CLI with normal provider and policy configuration. Workers support local resource paths, discovery and context restrictions, offline mode and model scope. Missing resources, inline CLI keys, transient system prompts, unknown extension flags or nonlocal transient sources can prevent dispatch. If a `No models match pattern` warning could refer to the selected model, the runner returns `failed` even if the worker answered.
-- **Finite input and output.** Assignments travel as JSON data in one prompt argument; envelopes over 64 KiB use a private temporary `@file` removed during cleanup. OS argument, memory and model context limits still apply. Each worker and check has a separate 16 MiB combined stdout/stderr cap; overflow fails the run. Returned assessments are shortened after 32,768 UTF-16 units, summaries and diagnostics after 2,048, check names after 256. Parent sessions can retain tool inputs and results.
+- **Inquiry limits.** Each reply sends the interviewer's prior turns with the new message, so model context limits apply across turns. Output over 16 MiB or answer text over 32,768 UTF-16 units fails the exchange rather than returning a shortened answer.
+- **Fresh worker input and output.** Assignments travel as JSON data in one prompt argument; envelopes over 64 KiB use a private temporary `@file` removed during cleanup. OS argument, memory and model context limits still apply. Each worker and check has a separate 16 MiB combined stdout/stderr cap; overflow fails the run. Returned assessments are shortened after 32,768 UTF-16 units, summaries and diagnostics after 2,048, check names after 256. Parent sessions can retain tool inputs and results.
 - **Cancellation.** Press `Escape` to abort in Pi. Terminating the active worker or check can take time. Keep work in the foreground: detached descendants may survive.
 - **System2.** This package does not activate workflows, replace `subagent` or advance gates. During an active workflow only the lead dispatches utilities. Specialists return to the lead; the extension rejects recognized specialist prompts. Workers must not delegate, widen scope, weaken acceptance criteria or ship. No outcome grants approval.
 

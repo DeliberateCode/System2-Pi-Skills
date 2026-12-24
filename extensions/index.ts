@@ -2,6 +2,7 @@ import {
   VERSION, type ExtensionAPI, type ExtensionContext, type AgentToolUpdateCallback,
 } from "@earendil-works/pi-coding-agent";
 import { consultSchema, loopSchema, validate } from "../src/input.ts";
+import { registerInquiry } from "../src/inquiry.ts";
 import { loop } from "../src/loop.ts";
 import { observeInspection, selectModel } from "../src/policy.ts";
 import { excerpt, Failure, result, type Evidence } from "../src/results.ts";
@@ -18,6 +19,7 @@ export default function (pi: ExtensionAPI): void {
   let busy = false;
   pi.on("session_start", async (_event, ctx) => {
     session = undefined;
+    await teardown();
     try {
       const observed: Session["observedInspection"] = new Map();
       observeInspection(ctx, pi.getActiveTools?.() ?? [], observed);
@@ -26,7 +28,22 @@ export default function (pi: ExtensionAPI): void {
       session = error instanceof Failure ? error : new Failure("Cannot identify the Pi CLI or session directories. Restart in Pi 1.10.0 or newer.");
     }
   });
-  pi.on("session_shutdown", () => { session = undefined; });
+  pi.on("session_shutdown", () => {
+    session = undefined;
+    return teardown();
+  });
+
+  function baseline(ctx: ExtensionContext): Session {
+    if (!ctx.getSystemPrompt) throw new Failure("Missing getSystemPrompt. Use Pi 1.10.0 or newer.");
+    const prompt = ctx.getSystemPrompt();
+    if (prompt.includes("Read the role SKILL.md identified in the handoff before acting.") ||
+        /You are the System2 [a-z0-9-]+ specialist\./.test(prompt)) {
+      throw new Failure("System2 specialists must return to the lead for utility dispatch.");
+    }
+    if (!session) throw new Failure("Missing session baseline. Reload Pi before dispatch.");
+    if (session instanceof Failure) throw session;
+    return session;
+  }
 
   async function dispatch(kind: "consult" | "loop", params: unknown, signal: AbortSignal | undefined,
     update: AgentToolUpdateCallback<unknown> | undefined, ctx: ExtensionContext) {
@@ -34,21 +51,13 @@ export default function (pi: ExtensionAPI): void {
     let owner = false;
     try {
       signal?.throwIfAborted();
-      if (!ctx.getSystemPrompt) throw new Failure("Missing getSystemPrompt. Use Pi 1.10.0 or newer.");
-      const prompt = ctx.getSystemPrompt();
-      if (prompt.includes("Read the role SKILL.md identified in the handoff before acting.") ||
-          /You are the System2 [a-z0-9-]+ specialist\./.test(prompt)) {
-        throw new Failure("System2 specialists must return to the lead for utility dispatch.");
-      }
+      const base = baseline(ctx);
       if (kind === "loop") {
         if (busy) throw new Failure("A stateless loop is already busy in this extension instance.");
         busy = true;
         owner = true;
       }
       const input = structuredClone(kind === "loop" ? validate(loopSchema, params) : validate(consultSchema, params));
-      const base = session;
-      if (!base) throw new Failure("Missing session baseline. Reload Pi before dispatch.");
-      if (base instanceof Failure) throw base;
       const model = selectModel(ctx, input.model);
       evidence.model = model.selector;
       evidence.sameModel = model.provider === ctx.model?.provider && model.id === ctx.model.id;
@@ -92,4 +101,5 @@ export default function (pi: ExtensionAPI): void {
     prepareArguments: args => validate(loopSchema, args),
     execute: (_id, params, signal, update, ctx) => dispatch("loop", params, signal, update, ctx),
   });
+  const teardown = registerInquiry(pi, baseline);
 }

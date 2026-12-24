@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync }
 import { join, resolve } from "node:path";
 
 export const project = resolve(import.meta.dirname, "..");
-export const utilities = ["system2_consult", "system2_stateless_loop"];
+export const utilities = ["system2_consult", "system2_stateless_loop", "system2_inquiry"];
 
 export function probe(packages = [], mode = "", tools = []) {
   const dir = mkdtempSync(join(import.meta.dirname, "probe-"));
