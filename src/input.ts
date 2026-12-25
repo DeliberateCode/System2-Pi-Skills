@@ -29,11 +29,12 @@ export const loopSchema = Type.Object({
   }, { additionalProperties: false })),
 }, { additionalProperties: false });
 
+const inquiryUsage = "Start needs a message, reply needs id and message, end takes only id. Only start accepts persist.";
 export const inquirySchema = Type.Object({
   action: Type.String({ enum: ["start", "reply", "end"] }),
   id: Type.Optional(Type.String({ pattern: "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$" })),
   message: Type.Optional(nonblank),
-  persist: Type.Optional(Type.Boolean({ description: "Only when native storage is authorized, from start through end." })),
+  persist: Type.Optional(Type.Boolean({ description: "Start only: request authorized native storage. Omit on reply and end." })),
   timeoutSeconds: duration,
 }, { additionalProperties: false });
 
@@ -43,13 +44,16 @@ export type Loop = Static<typeof loopSchema>;
 
 // Run on raw arguments before Pi's coercion and again at the execution boundary.
 export function validate<T extends TSchema>(schema: T, value: unknown): Static<T> {
-  if (!Check(schema, value)) throw new Failure("Invalid utility arguments: check required fields, types and limits.");
+  if (!Check(schema, value)) {
+    const hint = schema === inquirySchema ? ` ${inquiryUsage}` : "";
+    throw new Failure(`Invalid utility arguments: check required fields, types and limits.${hint}`);
+  }
   const input = value as Consult | Loop | Inquiry;
   if ("action" in input) {
     const { action, id, message, timeoutSeconds } = input;
     if ((action === "start") !== (id === undefined) || (action === "end") !== (message === undefined) ||
-        (action === "end" && timeoutSeconds !== undefined)) {
-      throw new Failure("Start needs a message, reply needs id and message, end takes only id and optional persist.");
+        (action === "end" && timeoutSeconds !== undefined) || (action !== "start" && "persist" in input)) {
+      throw new Failure(inquiryUsage);
     }
     if (message && Buffer.byteLength(message) > 256 * 1024) throw new Failure("Message exceeds 256 KiB of UTF-8.");
     return value;

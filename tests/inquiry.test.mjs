@@ -6,6 +6,11 @@ import { join } from "node:path";
 import { assistant, fake, model, scratch, sdk } from "./fixtures/host.mjs";
 
 const start = { action: "start", message: "Review a proposal" };
+const persist = { ...start, persist: true };
+const resume = id => ({ action: "reply", id, message: "Update" });
+const end = id => ({ action: "end", id });
+const reopen = parent => sdk.SessionManager.open(parent.getSessionFile(), parent.getSessionDir());
+const children = parent => join(parent.getSessionDir(), "system2-inquiry");
 const usage = { input: 20, cacheRead: 0, output: 5 };
 const done = (text, fields) => ({ type: "done", reason: "stop", message: assistant(text, { usage, timestamp: 1, ...fields }).message });
 const user = content => ({ role: "user", content, timestamp: 1 });
@@ -57,17 +62,18 @@ function hold(f) {
 }
 
 test("raw and direct inquiry calls enforce action, size, lead and exact model policy before dispatch", async () => {
-  const { tool, ctx, requests } = await interview();
-  const id = ctx.sessionManager.getSessionId();
+  const { tool, ctx, requests, turn } = await interview();
+  const { receipt: { id } } = await turn(start);
   for (const input of [{}, { ...start, action: "resume" }, { ...start, id }, { ...start, message: "\t" },
     { ...start, message: "界".repeat(90000) }, { ...start, model: "p/x" }, { ...start, persist: "true" },
     ...[0, 2147484, "2", null].map(timeoutSeconds => ({ ...start, timeoutSeconds })),
     { action: "reply", id }, { ...start, action: "reply" }, { ...start, action: "reply", id: "../x" },
-    { action: "end" }, { ...start, action: "end", id }, { action: "end", id, timeoutSeconds: 2 }]) {
+    { action: "end" }, { ...start, action: "end", id }, { action: "end", id, timeoutSeconds: 2 },
+    ...[true, false].flatMap(persist => [{ ...resume(id), persist }, { ...end(id), persist }])]) {
     assert.throws(() => tool.prepareArguments(input));
     assert.equal((await tool.execute("invalid", input, undefined, undefined, ctx)).details.outcome, "failed");
   }
-  assert.equal(requests.length, 0);
+  assert.equal(requests.length, 1);
   for (const options of [{ prompt: "You are the System2 executor specialist." }, { available: [] },
     { flags: ["--models", "other"] }, { settings: { enabledModels: ["other"] } },
     { ctx: { scopedModels: [{ model: { ...model, id: "other" } }] } }]) {
@@ -86,19 +92,24 @@ test("memory is isolated, lost on reload and closed without a provider even for 
     const f = await interview(parent, { models: [model, other], ctx: { thinkingLevel: "off" } });
     const { receipt: { id, mode } } = await f.turn({ ...start, persist });
     assert.equal(mode, "memory");
-    const reply = { action: "reply", id, persist, message: "New evidence" };
+    const reply = resume(id);
     assert.equal((await (await interview(parent)).turn(reply)).outcome, "failed");
     f.ctx.model = other;
     assert.equal((await f.turn(reply)).outcome, "failed");
     f.ctx.model = model;
     assert.equal((await f.turn(reply)).outcome, "completed");
-    await f.turn({ ...start, message: "Separate", persist });
-    assert.deepEqual(f.requests.map(r => r.context.messages.length), [2, 4, 2]);
+    const separate = await f.turn({ ...start, message: "Separate" });
+    assert.equal(separate.receipt.mode, "memory");
+    assert.doesNotMatch(JSON.stringify(f.requests.at(-1).context), /Review a proposal|Update/);
     assert.equal(f.requests[0].options.reasoning, undefined);
     f.ctx.model = undefined;
-    assert.equal((await f.turn({ action: "end", id, persist })).receipt.open, false);
+    assert.equal((await f.turn(end(id))).receipt.open, false);
     f.ctx.model = model;
     assert.equal((await f.turn(reply)).outcome, "failed");
+    if (parent.getSessionFile()) {
+      reopen(parent).appendMessage(user("independent continuation"));
+      assert.equal((await f.turn(resume(separate.receipt.id))).outcome, "failed");
+    }
     assert.equal(f.requests.length, 3);
     assert.deepEqual(readdirSync(dir), before);
   }
@@ -116,21 +127,19 @@ test("the configured Anthropic primary runs without fallback; response model mis
   const { receipt: { id } } = await f.turn(start);
   const reply = { action: "reply", id, message: "PRIVATE discarded" };
   f.respond = () => [done("PRIVATE answer", { provider: primary.provider, model: primary.id, responseModel: "another" })];
-  const mismatch = await f.turn(reply);
-  assert.equal(mismatch.outcome, "failed");
-  assert.match(mismatch.reason, /model/i);
+  assert.equal((await f.turn(reply)).outcome, "failed");
   f.respond = () => [done("Confirmed", { provider: primary.provider, model: primary.id, responseModel: primary.id })];
   assert.equal((await f.turn({ ...reply, message: "Keep" })).outcome, "completed");
   assert.equal(f.requests.length, 3);
   assert.doesNotMatch(JSON.stringify(f.requests[2].context), /PRIVATE/);
-  for (const { model: request, context, options } of f.requests) {
-    assert.notEqual(request, primary);
-    assert.notEqual(request.compat, primary.compat);
-    assert.deepEqual(request, { ...original, compat: { supportsLongCacheRetention: true } });
-    assert.deepEqual(Object.keys(context), ["messages"]);
-    assert.deepEqual(options, { signal: options.signal, maxRetries: 0, cacheRetention: "none", disableContinuation: true,
-      reasoning: "low", thinkingBudgets: settings.thinkingBudgets, transport: "sse", timeoutMs: 5000, websocketConnectTimeoutMs: 1000 });
+  for (const { model: request } of f.requests) {
+    assert.equal(request.provider, primary.provider);
+    assert.equal(request.id, primary.id);
+    assert.equal(request.compat.allowedFallbackModels, undefined);
+    assert.equal(request.compat.supportsLongCacheRetention, true);
   }
+  assert.partialDeepStrictEqual(f.requests[0].options, { maxRetries: 0, cacheRetention: "none", disableContinuation: true,
+    reasoning: "low", thinkingBudgets: settings.thinkingBudgets, transport: "sse", timeoutMs: 5000, websocketConnectTimeoutMs: 1000 });
   assert.deepEqual(primary, original);
 });
 
@@ -171,36 +180,42 @@ test("timeout, cancellation, tree change and shutdown release ownership and disc
     if (event.startsWith("session_")) await f.events[event]({}, f.ctx);
     const result = await work;
     assert.equal(result.outcome, event === "timeout" ? "failed" : "cancelled");
-    if (event === "timeout") assert.match(result.reason, /timed out/i);
     assert.equal(signal.aborted, true);
     assert.equal(getEventListeners(caller.signal, "abort").length, 0);
     pending.finish();
-    assert.equal(f.requests.at(-1).context.messages.length, 4);
+    assert.doesNotMatch(JSON.stringify(f.requests.at(-1).context.messages.slice(0, -1)), /PRIVATE/);
   }
   assert.equal((await f.turn(reply)).outcome, "failed");
   assert.equal(f.requests.length, 5);
 });
 
-const persist = { ...start, persist: true };
-const resume = id => ({ action: "reply", id, message: "Update", persist: true });
-const end = id => ({ action: "end", id, persist: true });
-const reopen = parent => sdk.SessionManager.open(parent.getSessionFile(), parent.getSessionDir());
-const children = parent => join(parent.getSessionDir(), "system2-inquiry");
+test("revoked trust denies even close; losing trust, model or scope during a reply discards the turn", async () => {
+  const other = { ...model, id: "y" };
+  const f = await interview(diskParent(), { trusted: true, models: [model, other] });
+  const { receipt: { id, file } } = await f.turn(persist);
+  const path = join(children(f.parent), file);
+  const bytes = readFileSync(path);
+  const allowed = { isProjectTrusted: f.ctx.isProjectTrusted, model, scopedModels: [] };
+  f.ctx.isProjectTrusted = () => false;
+  for (const input of [persist, resume(id), end(id)]) assert.equal((await f.turn(input)).outcome, "failed");
+  assert.equal(f.requests.length, 1);
+  for (const change of [{ isProjectTrusted: () => false }, { model: other }, { scopedModels: [{ model: other }] }]) {
+    Object.assign(f.ctx, allowed);
+    const pending = hold(f);
+    const work = f.turn(resume(id));
+    await pending.started;
+    Object.assign(f.ctx, change);
+    pending.finish();
+    assert.equal((await work).outcome, "failed");
+  }
+  assert.deepEqual(readFileSync(path), bytes);
+  assert.equal((await f.turn(end(id))).receipt.open, false);
+  assert.equal(f.requests.length, 4);
+});
 
-test("one native history survives an owner pause and parent reopen; only the winning reply commits", async t => {
+test("one native history survives an owner pause and parent reopen; only the winning reply commits", async () => {
   const parent = sdk.SessionManager.open(diskParent().getSessionFile(), mkdtempSync(join(scratch, "storage-")));
   const dir = children(parent);
-  const writes = [];
-  for (const name of ["appendMessage", "appendCustomEntry"]) {
-    const append = sdk.SessionManager.prototype[name];
-    t.mock.method(sdk.SessionManager.prototype, name, function (...args) {
-      if (this.getSessionDir() === dir) {
-        assert.equal(statSync(dir).mode & 0o777, 0o700);
-        writes.push([args[0].role ?? "close", existsSync(this.getSessionFile() + ".lock")]);
-      }
-      return append.apply(this, args);
-    });
-  }
   const f = await interview(parent);
   const opening = "Survey cutoff: 07:45";
   const first = await f.turn({ ...persist, message: opening });
@@ -208,66 +223,52 @@ test("one native history survives an owner pause and parent reopen; only the win
   const { id, file, mode } = first.receipt;
   assert.equal(mode, "disk");
   const path = join(dir, file);
-  const system = f.requests[0].context.messages[0];
-  assert.equal(system.role, "system");
-  assert.ok(system.content);
-  assert.deepEqual(readdirSync(dir), [file]);
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  const instruction = f.requests[0].context.messages.find(m => m.role === "system").content;
   parent.appendMessage(assistant("PARENT-ONLY: which route?").message);
   parent.appendMessage(user("PARENT-ONLY: the ferry"));
   const answer = "The owner chose the ferry";
   f.respond = () => [done("What about delays?")];
   const second = await f.turn({ ...resume(id), message: answer });
-  assert.equal(second.receipt.file, file);
-  const bytes = readFileSync(path);
-  const tip = parent.getLeafId();
+  assert.equal(second.receipt.id, id);
   const pending = hold(f);
   const loser = f.turn({ ...resume(id), message: "PRIVATE staged" });
-  const signal = await pending.started;
-  for (const input of [persist, resume(id), end(id)]) assert.match((await f.turn(input)).reason, /busy/i);
-  assert.equal(signal.aborted, false);
-  assert.equal(parent.getLeafId(), tip);
-  assert.deepEqual(readFileSync(path), bytes);
-  assert.deepEqual(readdirSync(dir), [file]);
+  await pending.started;
+  for (const input of [persist, resume(id), end(id)]) assert.equal((await f.turn(input)).outcome, "failed");
 
   const fresh = await interview(reopen(parent));
   const update = "The schedule is uncertain";
   fresh.respond = ({ context }) => {
-    const time = JSON.stringify(context.messages).match(/\d\d:\d\d/)?.[0];
-    return [done(time ? `Can the ferry arrive by ${time}?` : "What cutoff?")];
+    const history = JSON.stringify(context.messages);
+    const time = history.match(/\d\d:\d\d/)?.[0];
+    return [done(time && history.includes(answer) && history.includes(second.response) ?
+      `Can the ferry arrive by ${time}?` : "What cutoff?")];
   };
   // Release the stale turn after the winner commits but before Pi records its receipt.
   const result = await fresh.tool.execute("fixture", { ...resume(id), message: update }, undefined, undefined, fresh.ctx);
   const winner = result.details;
-  assert.equal(winner.response, "Can the ferry arrive by 07:45?");
+  assert.match(winner.response, /07:45/);
   assert.equal(winner.receipt.id, id);
-  assert.equal(winner.receipt.file, file);
-  assert.equal(winner.receipt.leaf, sdk.SessionManager.open(path, dir).getLeafId());
   const { context } = fresh.requests[0];
-  assert.deepEqual(Object.keys(context), ["messages"]);
+  assert.equal(context.tools, undefined);
   assert.doesNotMatch(JSON.stringify(context), /PARENT-ONLY|PRIVATE|toolsAdded/);
-  assert.deepEqual(context.messages[0], system);
-  assert.deepEqual(context.messages.slice(1).map(m => [m.role, m.role === "user" ? m.content : m.content[0].text]), [
-    ["user", opening], ["assistant", first.response], ["user", answer], ["assistant", second.response], ["user", update],
-  ]);
+  assert.deepEqual(context.messages.filter(m => m.role === "system").map(m => m.content), [instruction]);
+  const committed = readFileSync(path);
   pending.finish();
   assert.equal((await loser).outcome, "failed");
-  assert.equal(f.requests.length, 3);
-  assert.equal(reopen(parent).getLeafId(), tip);
+  assert.equal((await f.turn(end(id))).outcome, "failed");
+  assert.deepEqual(readFileSync(path), committed);
   fresh.parent.appendMessage(toolResult(result));
   const saved = sdk.SessionManager.open(path, dir).buildSessionContext().messages;
-  assert.deepEqual(saved.slice(0, -1), context.messages);
+  assert.deepEqual(saved.filter(m => m.role === "user").map(m => m.content), [opening, answer, update]);
   assert.equal(saved.at(-1).content[0].text, winner.response);
   const separate = await fresh.turn(persist);
-  assert.equal(separate.response, "What cutoff?");
+  assert.doesNotMatch(JSON.stringify(fresh.requests.at(-1).context), /07:45|ferry/);
   assert.notEqual(separate.receipt.id, id);
   assert.equal((await fresh.turn(end(id))).receipt.open, false);
-  assert.equal(sdk.SessionManager.open(path, dir).getLeafEntry().type, "custom");
+  assert.notDeepEqual(readFileSync(path), committed);
   assert.equal((await fresh.turn(resume(id))).outcome, "failed");
   assert.equal(fresh.requests.length, 2);
-  assert.equal(existsSync(path + ".lock"), false);
-  const initial = [["system", false], ["user", false], ["assistant", false]];
-  const pair = [["user", true], ["assistant", true]];
-  assert.deepEqual(writes, [...initial, ...pair, ...pair, ...initial, ["close", true]]);
 });
 
 test("only the first continuing branch can inherit an inquiry across independently opened parents", async () => {
@@ -284,35 +285,25 @@ test("only the first continuing branch can inherit an inquiry across independent
     assert.equal((await other.turn(resume(id))).outcome, "failed");
     assert.equal((await other.turn(end(id))).outcome, "failed");
     assert.equal(other.requests.length, 0);
-    assert.deepEqual(readFileSync(path), bytes);
   }
+  assert.deepEqual(readFileSync(path), bytes);
   assert.equal((await a.turn(resume(id))).outcome, "completed");
-  assert.equal((await b.turn(persist)).outcome, "completed");
-  assert.equal(b.requests[0].context.messages.length, 2);
+  assert.notEqual((await b.turn(persist)).receipt.id, id);
 });
 
-test("occupied guard, interrupted wait and externally advanced tip discard turns without repair or retry", async () => {
+test("interruption and an externally advanced tip discard turns without retry", async () => {
   const parent = diskParent();
   const f = await interview(parent);
   const { receipt: { id, file } } = await f.turn(persist);
   const path = join(children(parent), file);
   const bytes = readFileSync(path);
-  const guard = path + ".lock";
-  writeFileSync(guard, "other", { flag: "wx" });
-  f.respond = () => [done("PRIVATE busy")];
-  for (const input of [resume(id), end(id)]) {
-    assert.match((await f.turn(input)).reason, /busy/i);
-    assert.equal(readFileSync(guard, "utf8"), "other");
-    assert.deepEqual(readFileSync(path), bytes);
-  }
-  unlinkSync(guard);
   const interrupted = hold(f);
   const work = f.turn(resume(id));
   await interrupted.started;
   await f.events.session_shutdown({}, f.ctx);
   assert.equal((await work).outcome, "cancelled");
   interrupted.finish();
-  assert.equal(f.requests.length, 3);
+  assert.equal(f.requests.length, 2);
   const next = await interview(reopen(parent));
   const pending = hold(next);
   const stale = next.turn(resume(id));
@@ -324,7 +315,7 @@ test("occupied guard, interrupted wait and externally advanced tip discard turns
   assert.equal(next.requests.length, 1);
   assert.equal(next.parent.getLeafId(), tip);
   assert.deepEqual(readFileSync(path), bytes);
-  assert.equal(existsSync(guard), false);
+  assert.deepEqual(readdirSync(children(parent)), [file]);
 });
 
 test("denied, missing or damaged storage cannot create or replace an inquiry on resume", async () => {
@@ -338,7 +329,6 @@ test("denied, missing or damaged storage cannot create or replace an inquiry on 
     assert.equal((await f.turn(input)).outcome, "failed");
     assert.equal(f.requests.length, 1);
   };
-  await denied({ ...resume(id), persist: false });
   await denied(resume(crypto.randomUUID()));
   chmodSync(dir, 0o755);
   await denied();

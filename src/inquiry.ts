@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import {
-  convertToLlm, parseSessionEntries, SessionManager, SettingsManager,
-  type ExtensionAPI, type ExtensionContext, type SessionEntry,
+  convertToLlm, SessionManager, SettingsManager,
+  type ExtensionAPI, type ExtensionContext, type FileEntry, type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import { inquirySchema, validate, type Inquiry } from "./input.ts";
 import { selectModel, verifyModel, type Selection } from "./policy.ts";
@@ -30,22 +30,24 @@ function receiptFor(entry: SessionEntry, id?: string) {
   if (details?.outcome === "completed" && details.receipt?.id === id) return details.receipt;
 }
 
-function snapshot(parent: Parent, cwd: string, input: Inquiry) {
+function identity(parent: Parent, cwd: string) {
   const header = parent.getHeader();
   const file = parent.getSessionFile();
-  if (!header || header.id !== parent.getSessionId()) throw new Failure("Cannot identify the parent session.");
+  if (!header?.id || header.id !== parent.getSessionId() || !header.timestamp) {
+    throw new Failure("Cannot identify the parent session.");
+  }
   const owner = digest(JSON.stringify([header.id, header.timestamp, file, cwd]));
-  const dir = input.persist && file ? join(parent.getSessionDir(), "system2-inquiry") : undefined;
+  return { header, file, owner };
+}
+
+function snapshot(parent: Parent, cwd: string, input: Inquiry) {
+  const { header, file, owner } = identity(parent, cwd);
   const invalid = new Failure("Parent history is incomplete or changed. Cannot confirm the inquiry branch.");
-  let entries;
-  if (dir && file) {
-    // Other Pi managers append independently. Never open (and potentially repair) the parent.
-    const text = readFileSync(file, "utf8");
-    const records = parseSessionEntries(text);
-    if (records.length !== text.split("\n").filter(line => line.trim()).length ||
-        JSON.stringify(records.shift()) !== JSON.stringify(header)) throw invalid;
-    entries = records;
-  } else entries = parent.getEntries();
+  // Even memory inquiries can have siblings recorded by another manager. Never open or repair the parent.
+  const bytes = file ? readFileSync(file) : undefined;
+  const entries: FileEntry[] = bytes ? new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+    .split("\n").filter(line => line.trim()).map(line => JSON.parse(line)) : parent.getEntries();
+  if (bytes && JSON.stringify(entries.shift()) !== JSON.stringify(header)) throw invalid;
 
   const byId = new Map<string, SessionEntry>();
   const first = new Map<string | null, string>();
@@ -57,7 +59,6 @@ function snapshot(parent: Parent, cwd: string, input: Inquiry) {
   }
   let receipt: Receipt | undefined;
   let tip: string | null = null;
-  const path: [string, Receipt | undefined][] = [];
   for (const entry of parent.getBranch()) {
     const recorded = byId.get(entry.id);
     const found = receiptFor(entry, input.id);
@@ -66,13 +67,16 @@ function snapshot(parent: Parent, cwd: string, input: Inquiry) {
     if (receipt && first.get(tip) !== entry.id) throw new Failure("Inquiry belongs to a different branch.");
     if (found) receipt = found;
     tip = entry.id;
-    path.push([entry.id, found]);
   }
   if (tip !== parent.getLeafId() || first.has(tip)) throw new Failure("Parent branch is no longer at its tip.");
-  if (input.id && (!receipt?.open || receipt.owner !== owner || receipt.mode !== (dir ? "disk" : "memory"))) {
-    throw new Failure("No matching open inquiry on this parent branch and storage mode.");
+  if (input.id && (receipt?.open !== true || receipt.owner !== owner ||
+      !(receipt.mode === "memory" || (receipt.mode === "disk" && file)))) {
+    throw new Failure("No matching open inquiry on this parent branch.");
   }
-  return { owner, receipt, dir, path: JSON.stringify(path) };
+  const root = parent.getSessionDir();
+  const disk = receipt ? receipt.mode === "disk" : input.persist && file;
+  const dir = disk ? join(root, "system2-inquiry") : undefined;
+  return { owner, receipt, tip, root, dir, version: bytes ? digest(bytes) : entries.length };
 }
 
 function checkDirectory(dir: string, create = false) {
@@ -85,27 +89,14 @@ function checkDirectory(dir: string, create = false) {
   }
 }
 
-function childPath(dir: string, { id, file }: Receipt) {
-  if (!file || !/^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z_[a-f0-9-]+\.jsonl$/.test(file) ||
-      !file.endsWith(`_${id}.jsonl`)) throw new Failure("Invalid inquiry filename.");
-  return join(dir, file);
-}
-
-function readChild(path: string, receipt: Receipt, cwd: string, commit = false) {
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (!stat?.isFile() || stat.nlink !== 1 || !stat.size) throw new Failure("Missing or unsafe inquiry file.");
-  const bytes = readFileSync(path);
-  if (bytes.at(-1) !== 10 || digest(bytes) !== receipt.digest) throw new Failure("Inquiry changed or was interrupted.");
-  // Only open for append under the guard, after checking the same bytes as the read-only projection.
-  if (!commit) return SessionManager.inMemory(cwd, undefined, parseSessionEntries(bytes.toString()));
-  const child = SessionManager.open(path, dirname(path));
-  if (child.getSessionFile() !== path) throw new Failure("Inquiry file changed.");
-  return child;
-}
-
-function guarded(path: string | undefined, commit: () => Receipt) {
-  if (!path) return commit();
-  checkDirectory(dirname(path));
+function guarded<T>(dir: string | undefined, receipt: Receipt | undefined, use: (path?: string) => T): T {
+  if (!dir || !receipt) return use();
+  checkDirectory(dir);
+  const { file, id } = receipt;
+  if (typeof file !== "string" || /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z_([a-f0-9-]+)\.jsonl$/.exec(file)?.[1] !== id) {
+    throw new Failure("Invalid inquiry filename.");
+  }
+  const path = join(dir, file);
   const guard = path + ".lock";
   let fd: number;
   try {
@@ -115,7 +106,12 @@ function guarded(path: string | undefined, commit: () => Receipt) {
     throw error;
   }
   try {
-    return commit();
+    // Native open can repair a file; later appends are unconditional. Check the same bytes under guard for both.
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.nlink !== 1 || !stat.size) throw new Failure("Missing or unsafe inquiry file.");
+    const bytes = readFileSync(path);
+    if (bytes.at(-1) !== 10 || digest(bytes) !== receipt.digest) throw new Failure("Inquiry changed or was interrupted.");
+    return use(path);
   } finally {
     try {
       try { closeSync(fd); } finally { unlinkSync(guard); }
@@ -125,11 +121,12 @@ function guarded(path: string | undefined, commit: () => Receipt) {
   }
 }
 
-function verifyChild(child: SessionManager, receipt: Receipt, cwd: string) {
+function verifyChild(child: SessionManager, receipt: Receipt, cwd: string, path?: string) {
   const header = child.getHeader();
   const leaf = child.getLeafEntry();
-  if (header?.id !== receipt.id || header.cwd !== cwd || leaf?.id !== receipt.leaf ||
-      leaf.type !== "message" || leaf.message.role !== "assistant" || leaf.message.stopReason !== "stop") {
+  if (child.getSessionFile() !== path || header?.id !== receipt.id || header.cwd !== cwd ||
+      leaf?.id !== receipt.leaf || leaf.type !== "message" ||
+      leaf.message.role !== "assistant" || leaf.message.stopReason !== "stop") {
     throw new Failure("Inquiry history is missing or changed. Cannot resume.");
   }
   return leaf.message;
@@ -184,7 +181,7 @@ export function registerInquiry(pi: ExtensionAPI, baseline: (ctx: ExtensionConte
   pi.on("session_tree", () => active?.cancel());
   pi.registerTool({
     name: "system2_inquiry", label: "Inquiry", exposure: "model-only", executionMode: "sequential",
-    description: "Ask one tool-free interviewer on the current model. Start with message, reply with id and new message, end with id. Memory by default. Exchanges default to 900 seconds.",
+    description: "Ask one tool-free interviewer on the current model. Start with message, reply with id and new message, end with id alone. Only start accepts persist; default is memory. Exchanges default to 900 seconds.",
     parameters: inquirySchema,
     prepareArguments: args => validate(inquirySchema, args),
     renderCall: () => status("Inquiry"),
@@ -205,38 +202,49 @@ export function registerInquiry(pi: ExtensionAPI, baseline: (ctx: ExtensionConte
         caller?.throwIfAborted();
         const input = { ...validate(inquirySchema, params) };
         const base = baseline(ctx);
+        const parent = ctx.sessionManager;
         const ms = Math.floor((input.timeoutSeconds ?? 900) * 1000);
         const deadline = performance.now() + ms;
         const check = () => {
           signal.throwIfAborted();
           if (performance.now() >= deadline) throw timeout;
-          if (active?.cancel !== cancel || baseline(ctx) !== base) throw new Failure("Inquiry session changed.");
+          if (active?.cancel !== cancel || baseline(ctx) !== base || ctx.sessionManager !== parent ||
+              ctx.isProjectTrusted() !== base.trusted) throw new Failure("Inquiry session or trust changed.");
+        };
+        const checkModel = () => {
+          const selected = selectModel(ctx);
+          model ??= selected.selector;
+          verifyModel(ctx, selected, base.scoped || !!pi.getSettings().enabledModels?.length);
+          return selected;
         };
         caller?.addEventListener("abort", cancel, { once: true });
         timer = setTimeout(() => stop(timeout), ms);
         await Promise.race([revalidate(ctx, base), interrupted.promise]);
         check();
-        const before = snapshot(ctx.sessionManager, base.cwd, input);
+        const selected = input.action === "end" ? undefined : checkModel();
+        const before = snapshot(parent, base.cwd, input);
         const { receipt: previous, dir } = before;
-        if (dir) checkDirectory(dir);
-        const path = dir && previous ? childPath(dir, previous) : undefined;
-        let child;
-        if (previous) child = path ? readChild(path, previous, base.cwd) : memory.get(previous.id);
-        else child = dir ? SessionManager.create(base.cwd, dir) : SessionManager.inMemory(base.cwd);
-        if (!child) throw new Failure("In-memory inquiry unavailable after reload or session change.");
-        const last = previous && verifyChild(child, previous, base.cwd);
-        const system = !previous && { role: "system" as const, content: interviewerPrompt, timestamp: Date.now() };
-        const question = input.message && { role: "user" as const, content: input.message, timestamp: Date.now() };
-        let answer: Assistant | undefined, response: string | undefined;
-        if (question) {
-          const selected = selectModel(ctx);
-          model = selected.selector;
-          const settings = pi.getSettings();
-          verifyModel(ctx, selected, base.scoped || !!settings.enabledModels?.length);
-          if (last && (last.provider !== selected.provider || last.model !== selected.id)) {
+        const open = (path?: string) => {
+          if (!previous) {
+            if (dir) checkDirectory(dir);
+            return dir ? SessionManager.create(base.cwd, dir) : SessionManager.inMemory(base.cwd);
+          }
+          const child = path ? SessionManager.open(path, dir) : memory.get(previous.id);
+          if (!child) throw new Failure("In-memory inquiry unavailable after reload or session change.");
+          const last = verifyChild(child, previous, base.cwd, path);
+          if (selected && (last.provider !== selected.provider || last.model !== selected.id)) {
             throw new Failure("Reply requires the original inquiry model.");
           }
-          const config = SettingsManager.inMemory(settings);
+          model ??= `${last.provider}/${last.model}`;
+          return child;
+        };
+
+        const system = !previous && { role: "system" as const, content: interviewerPrompt, timestamp: Date.now() };
+        const question = input.message && { role: "user" as const, content: input.message, timestamp: Date.now() };
+        let child: SessionManager | undefined, answer: Assistant | undefined, response: string | undefined;
+        if (selected && question) {
+          child = guarded(dir, previous, open);
+          const config = SettingsManager.inMemory(pi.getSettings());
           const messages = system ? [system] : convertToLlm(child.buildSessionContext().messages);
           const primary = ctx.model!;
           check();
@@ -248,23 +256,32 @@ export function registerInquiry(pi: ExtensionAPI, baseline: (ctx: ExtensionConte
             websocketConnectTimeoutMs: config.getWebSocketConnectTimeoutMs(),
           });
           const event = await Promise.race([receive(stream, signal), interrupted.promise]);
-          check();
           usage = event.type === "done" ? event.message.usage : event.error.usage;
+          check();
           if (event.type !== "done" || event.reason !== "stop") throw new Failure("Inquiry provider failed or stopped early.");
           answer = event.message;
           response = assessment(answer, selected, primary.contextWindow);
-        } else if (last) model = `${last.provider}/${last.model}`;
+          await Promise.race([revalidate(ctx, base), interrupted.promise]);
+          check();
+          const current = checkModel();
+          if (current.provider !== selected.provider || current.id !== selected.id) {
+            throw new Failure("Inquiry model changed during the turn.");
+          }
+        }
 
-        const receipt = guarded(path, () => {
-          const now = snapshot(ctx.sessionManager, base.cwd, input);
-          if (before.owner !== now.owner || before.path !== now.path || dir !== now.dir) {
+        const receipt = guarded<Receipt>(dir, previous, path => {
+          const now = identity(parent, base.cwd);
+          if (before.owner !== now.owner || before.tip !== parent.getLeafId() || before.root !== parent.getSessionDir() ||
+              before.version !== (now.file ? digest(readFileSync(now.file)) : parent.getEntries().length)) {
             throw new Failure("Parent branch changed during inquiry.");
           }
-          const target = path && now.receipt ? readChild(path, now.receipt, base.cwd, true) : child;
-          if (now.receipt) verifyChild(target, now.receipt, base.cwd);
+          const target = child ?? open(path);
           const id = target.getSessionId();
+          if (dir && !previous) {
+            check();
+            checkDirectory(dir, true);
+          }
           check();
-          if (dir && !previous) checkDirectory(dir, true);
           if (question && answer) {
             if (system) target.appendMessage(system);
             target.appendMessage(question);

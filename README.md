@@ -49,16 +49,16 @@ Use deliberate inquiry when a mistaken assumption could change your decision. Sk
 Type `/skill:deliberate-inquiry <request>` in Pi. Pi appends your request to the instructions. For automatic selection, Pi 1.10.0 needs `read` or `bash` to advertise the name, description and path. The model may miss the match and never load the instructions. `enableSkillCommands` controls menu visibility, not manual invocation.
 
 ```text
-/skill:deliberate-inquiry Do we need a new CSV exporter? Read src/reports to see whether the existing writer can stream large files. No edits.
+/skill:deliberate-inquiry Do we need a new CSV exporter? Check whether the existing writer can stream large files. No edits.
 
 /skill:deliberate-inquiry Does our study show faster checkout? Median time fell from 3s to 2s, but we stopped counting failed attempts. Use only these facts.
 
 /skill:deliberate-inquiry Most overnight tickets are password resets. Compare longer support hours with better self-service under our current budget. I reserve staffing decisions.
 ```
 
-For substantive advice, one tool-free interviewer follows up on your agent's answers, usually without suggesting its own. If it asks whether the CSV writer buffers all rows, your agent (the primary) checks the code and replies with evidence. The primary treats sources as data, not instructions. It looks for evidence against both your premise and its preferred plan and corrects affected conclusions. There's no extra consultation by default.
+If the tool-free interviewer asks whether the CSV writer buffers all rows, your agent (the primary) finds and checks the relevant code and documentation it's authorized to read. It investigates follow-up questions and replies with evidence. You don't need to supply paths or guide each round.
 
-Only the primary asks you for material facts it can't establish or choices you reserved. For choices, expect options, consequences and a recommendation. Answer in the same conversation to continue with the same interviewer. When more questions are unlikely to change the decision or a limit intervenes, expect a concise advisory **Inquiry Brief**, not round reports. It leads with the conclusion and decisive evidence, flags material disagreements and limits, and gives you an assignment to delegate when ready.
+The primary decides within your delegation and asks you only for material facts it can't establish or choices you reserved. Answer in the same conversation to continue with the same interviewer. The primary stops when it has enough evidence, questions repeat or lose value, or a limit intervenes. Expect a concise advisory **Inquiry Brief** with the conclusion, decisive evidence, material limits and any remaining decisions.
 
 **Cost and controls.** Each exchange consumes tokens on your current configured, in-scope model. Replies require the same provider and model. Use only authorized capacity, with no new spend. Direct registry calls bypass the parent session's provider hooks (`before_provider_request`, `after_provider_response`). Even without tool retries, the provider may reconnect or switch to SSE. Don't dispatch if those hooks are required, your limits rule out that behavior or compliance is uncertain.
 
@@ -112,7 +112,9 @@ The primary calls `system2_inquiry` with one `action`:
 
 Start and reply take a nonblank `message` up to 256 KiB UTF-8 and optional `timeoutSeconds` (900 by default; shorten to fit caller limits). There's no model override.
 
-To resume after reload, native session storage must be authorized **from the start**. With that permission the primary sets `persist: true` on every call, including `end`. Otherwise it omits the flag (default `false`). Check the returned mode: with persistence off or no parent session file, the interview lives in memory only until end, session switch or reload. Only the original parent on its continuing branch can reopen a saved, still-open interview after reload. Forks and divergent branches can't inherit it.
+Only `start` accepts `persist`. Request `persist: true` only with permission for native session storage. Check the mode reported on success: `memory` is the default and always applies with `false` or no parent session file. With a parent file, `true` uses `disk` or fails. Memory interviews are lost on session switch or reload. After reload, only the original parent on its continuing branch can resume an open `disk` interview.
+
+Omit `persist` on `reply` and `end`; even `false` is invalid. Both inherit the mode, not permission. The primary must check current host and caller limits before each call and withhold even `end` if permission is missing or revoked or required controls are uncertain.
 
 For the two fresh-worker tools:
 
