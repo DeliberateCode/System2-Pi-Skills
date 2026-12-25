@@ -21,7 +21,7 @@ export function selectModel(ctx: ExtensionContext, requested?: string): Selectio
   return { provider, id, selector: `${provider}/${id}`, name: model.name };
 }
 
-function verifyModel(ctx: ExtensionContext, selection: Selection, scoped: boolean) {
+export function verifyModel(ctx: ExtensionContext, selection: Selection, scoped: boolean) {
   const { provider, id } = selection;
   const exact = (model: { provider: string; id: string }) => model.provider === provider && model.id === id;
   // Pi's named lookup is case-insensitive, and searches the whole provider catalog, not just available models.
@@ -42,7 +42,7 @@ function verifyModel(ctx: ExtensionContext, selection: Selection, scoped: boolea
 const defaultOff = ["grep", "find", "ls"];
 const inspect = ["read", ...defaultOff];
 const exclude = ["mcp__*", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource",
-  "subagent", "system2_consult", "system2_stateless_loop"];
+  "subagent", "system2_consult", "system2_stateless_loop", "system2_inquiry"];
 
 export function observeInspection(ctx: ExtensionContext, active: string[], observed: Session["observedInspection"]) {
   if (!ctx.sessionManager?.getBranch) throw new Failure("Missing sessionManager.getBranch. Use Pi 1.10.0 or newer.");
