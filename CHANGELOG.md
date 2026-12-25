@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.1.0]
+
+### Added
+
+- `/skill:deliberate-inquiry` challenges assumptions, investigates available evidence, preserves owner authority and returns substantive recommendations as an advisory Inquiry Brief.
+- `system2_inquiry` keeps one tool-free interviewer across inquiry rounds on the current model. Interviews stay in memory by default, can use explicitly authorized native session storage and resume only from the original parent branch.
+
+### Changed
+
+- Deliberate inquiry now carries settled decisions into a concise assignment, asks the primary to investigate material gaps before escalating unresolved facts or reserved choices, and keeps comparative advice visibly advisory.
+- `consult` and `stateless-loop` honor Pi's effective tool selection without bypassing explicit exclusions or live withdrawals. Checked workers receive the fixed command and literal ordered arguments as context while the caller retains execution.
+
+### Fixed
+
+- Worker summaries and diagnostics preserve ordinary code explanations and type annotations while retaining targeted credential redaction.
+- Stateless loops treat ambiguous nonzero check results as repair evidence for the next available pass, while launch failures, blockers, cancellation, timeouts and output caps still stop the run.
+
 ## [0.0.1]
 
 ### Added

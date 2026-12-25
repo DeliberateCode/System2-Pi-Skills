@@ -1,6 +1,6 @@
 {
   "name": "system2-pi-skills",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Pi skills for deliberate inquiry, independent consultation, and iterative work with fresh-context agents.",
   "type": "module",
   "license": "MIT",
