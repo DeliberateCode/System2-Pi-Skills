@@ -6,8 +6,18 @@ import { answer, assignment, check, fake, host, model, question, report, scratch
 import { probe, project, utilities, verifyLoad } from "./load.mjs";
 
 const inspection = "read,grep,find,ls";
-const excluded = "mcp__*,list_mcp_resources,list_mcp_resource_templates,read_mcp_resource,subagent," + utilities.join(",");
+const excluded = ["mcp__*", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource",
+  "subagent", ...utilities, "system2_inquiry"].join(",");
 const literal = " ' \" \\ $HOME `date`\n漢字 🧩\r\n ";
+
+test("extension registers only consult and stateless-loop; deliberate-inquiry and system2_inquiry are retired", async () => {
+  const f = await fake();
+  assert.deepEqual(Object.keys(f.tools).sort(), [...utilities].sort());
+  assert.equal(f.tools.system2_inquiry, undefined);
+  assert.equal(existsSync(join(project, "skills/deliberate-inquiry")), false);
+  assert.equal(existsSync(join(project, "skills/consult/SKILL.md")), true);
+  assert.equal(existsSync(join(project, "skills/stateless-loop/SKILL.md")), true);
+});
 
 test("raw arguments and execution both reject coercion, invalid thinking and invalid bounds before launch", async () => {
   const f = await fake();
@@ -348,7 +358,7 @@ test("both generated tool selections exclude MCP, shell where forbidden, delegat
   }
 });
 
-test("package discovery and inquiry expansion preserve parent model, tools, settings and inactive workflow", () => verifyLoad(project));
+test("package discovery preserves parent model, tools, settings and inactive workflow without inquiry registration", () => verifyLoad(project));
 test("installed System2 retains its specialist, activation command and one unchanged subagent", {
   skip: process.env.SYSTEM2_PI_DIR ? false : "Set SYSTEM2_PI_DIR to the trusted local System2 Pi package",
 }, () => verifyLoad(project, process.env.SYSTEM2_PI_DIR));

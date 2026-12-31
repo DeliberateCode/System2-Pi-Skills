@@ -2,7 +2,6 @@ import {
   VERSION, type ExtensionAPI, type ExtensionContext, type AgentToolUpdateCallback,
 } from "@earendil-works/pi-coding-agent";
 import { consultSchema, loopSchema, validate } from "../src/input.ts";
-import { registerInquiry } from "../src/inquiry.ts";
 import { loop } from "../src/loop.ts";
 import { observeInspection, selectModel } from "../src/policy.ts";
 import { excerpt, Failure, result, type Evidence } from "../src/results.ts";
@@ -19,7 +18,6 @@ export default function (pi: ExtensionAPI): void {
   let busy = false;
   pi.on("session_start", async (_event, ctx) => {
     session = undefined;
-    await teardown();
     try {
       const observed: Session["observedInspection"] = new Map();
       observeInspection(ctx, pi.getActiveTools?.() ?? [], observed);
@@ -28,10 +26,7 @@ export default function (pi: ExtensionAPI): void {
       session = error instanceof Failure ? error : new Failure("Cannot identify the Pi CLI or session directories. Restart in Pi 1.10.0 or newer.");
     }
   });
-  pi.on("session_shutdown", () => {
-    session = undefined;
-    return teardown();
-  });
+  pi.on("session_shutdown", () => { session = undefined; });
 
   function baseline(ctx: ExtensionContext): Session {
     if (!ctx.getSystemPrompt) throw new Failure("Missing getSystemPrompt. Use Pi 1.10.0 or newer.");
@@ -101,5 +96,4 @@ export default function (pi: ExtensionAPI): void {
     prepareArguments: args => validate(loopSchema, args),
     execute: (_id, params, signal, update, ctx) => dispatch("loop", params, signal, update, ctx),
   });
-  const teardown = registerInquiry(pi, baseline);
 }
