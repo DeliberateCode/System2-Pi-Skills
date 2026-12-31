@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync }
 import { join, resolve } from "node:path";
 
 export const project = resolve(import.meta.dirname, "..");
-export const utilities = ["system2_consult", "system2_stateless_loop", "system2_inquiry"];
+export const utilities = ["system2_consult", "system2_stateless_loop"];
 
 export function probe(packages = [], mode = "", tools = []) {
   const dir = mkdtempSync(join(import.meta.dirname, "probe-"));
@@ -13,9 +13,6 @@ export function probe(packages = [], mode = "", tools = []) {
     const cwd = join(dir, "work");
     const agent = join(dir, "agent");
     const output = join(dir, "probe.json");
-    const inquiry = mode === "expandInquiry" ? {
-      PROBE_ROOT: resolve(packages[0]), PROBE_REQUEST: "Should we reschedule the 07:45 ferry survey?",
-    } : undefined;
     mkdirSync(cwd);
     const run = spawnSync("pi", [
       "--offline", "--no-approve", "--no-session", "--no-context-files", "--mode", "json",
@@ -25,7 +22,7 @@ export function probe(packages = [], mode = "", tools = []) {
       cwd, encoding: "utf8", timeout: 20000, input: "",
       env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, TMP: dir, TEMP: dir,
         npm_config_cache: join(dir, "npm"), XDG_CACHE_HOME: join(dir, "cache"),
-        PROBE_FILE: output, PROBE_MODE: mode, ...inquiry,
+        PROBE_FILE: output, PROBE_MODE: mode,
         PROBE_NODE: process.execPath, PROBE_SERVER: join(import.meta.dirname, "fixtures/mcp.mjs") },
     });
     if (run.error) throw run.error;
@@ -35,12 +32,6 @@ export function probe(packages = [], mode = "", tools = []) {
     assert.doesNotMatch(run.stdout, /"type":"(?:agent_start|tool_execution_start|entry_appended)"/);
     const result = JSON.parse(readFileSync(output, "utf8"));
     assert.equal(result.agentDir, agent);
-    if (inquiry) {
-      assert.deepEqual(result.expansion, {
-        name: "deliberate-inquiry", location: join(inquiry.PROBE_ROOT, "skills/deliberate-inquiry/SKILL.md"),
-        userMessage: inquiry.PROBE_REQUEST,
-      });
-    }
     assert.deepEqual(result.custom, []);
     assert.equal(existsSync(join(agent, "trust.json")), false);
     assert.deepEqual(readdirSync(cwd), []);
@@ -55,14 +46,14 @@ export function probe(packages = [], mode = "", tools = []) {
 export function verifyLoad(dir, system2) {
   const packages = system2 ? [system2] : [];
   const baseline = probe(packages);
-  const actual = probe([...packages, dir], system2 ? "" : "expandInquiry");
+  const actual = probe([...packages, dir]);
   const { active, all } = actual.after;
   assert.match(actual.version, /^\d+\.\d+\.\d+/);
   assert.equal(actual.version, baseline.version);
   assert.deepEqual(actual.model, baseline.model);
   assert.deepEqual(actual.settings, baseline.settings);
   assert.notEqual(actual.settings.enableSkillCommands, false);
-  const names = ["consult", "deliberate-inquiry", "stateless-loop"];
+  const names = ["consult", "stateless-loop"];
   const expected = names.map(name => [`skill:${name}`, "skill", resolve(dir, "skills", name, "SKILL.md")]);
   const ours = ([name]) => expected.some(([id]) => id === name);
   assert.deepEqual(actual.commands.filter(ours).sort(), expected);
@@ -88,6 +79,10 @@ export function verifyLoad(dir, system2) {
   } else {
     assert.equal(actual.specialist, undefined);
     assert.ok(!active.includes("subagent"));
+    assert.ok(!actual.commands.some(([name]) => name === "skill:deliberate-inquiry"));
+    assert.ok(!actual.advertised.includes("deliberate-inquiry"));
+    assert.ok(!all.some(t => t.name === "system2_inquiry"));
+    assert.ok(!active.includes("system2_inquiry"));
   }
   console.log(`Pi ${actual.version}${system2 ? " with System2" : ""} (${actual.agentDir}): ${active.join(", ")}`);
 }

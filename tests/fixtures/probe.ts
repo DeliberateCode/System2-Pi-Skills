@@ -1,54 +1,11 @@
 // Loaded last in a disposable, prompt-free Pi invocation.
 import {
-  createAgentSession, DefaultResourceLoader, type ExtensionAPI, formatSkillsForPrompt,
-  getAgentDir, getPackageDir, loadSkills, parseFrontmatter, parseSkillBlock, SessionManager, SettingsManager, VERSION,
+  type ExtensionAPI, formatSkillsForPrompt, getAgentDir, getPackageDir, loadSkills, VERSION,
 } from "@earendil-works/pi-coding-agent";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { writeFileSync } from "node:fs";
 import { Type } from "typebox";
 import { setTimeout as wait } from "node:timers/promises";
-
-// Exercise manual expansion without prompting or using the CLI's reader tools.
-async function expandInquiry(cwd: string, agentDir: string) {
-  const { PROBE_ROOT: root, PROBE_REQUEST: request } = process.env;
-  assert.ok(root && request);
-  const settingsManager = SettingsManager.inMemory({}, { projectTrusted: false });
-  const resourceLoader = new DefaultResourceLoader({
-    cwd, agentDir, settingsManager, additionalExtensionPaths: [root],
-    noExtensions: true, noSkills: true, noContextFiles: true,
-  });
-  await resourceLoader.reload();
-  assert.deepEqual(resourceLoader.getExtensions().errors, []);
-  assert.deepEqual(resourceLoader.getExtensions().warnings ?? [], []);
-  assert.deepEqual(resourceLoader.getSkills().diagnostics, []);
-
-  const path = join(root, "skills/deliberate-inquiry/SKILL.md");
-  const { frontmatter, body } = parseFrontmatter(readFileSync(path, "utf8"));
-  assert.equal(frontmatter.name, "deliberate-inquiry");
-  assert.ok(body.trim());
-  const { session } = await createAgentSession({
-    cwd, agentDir, settingsManager, resourceLoader, sessionManager: SessionManager.inMemory(cwd), tools: [],
-  });
-  try {
-    assert.deepEqual(session.getActiveToolNames(), []);
-    assert.deepEqual(session.getCallableToolNames(), []);
-    assert.deepEqual(session.getAllTools(), []);
-    assert.equal(await session.followUp("/skill:deliberate-inquiry " + request), "queued");
-    const { steering, followUp } = session.clearQueue();
-    assert.deepEqual(steering, []);
-    assert.equal(followUp.length, 1);
-    const block = parseSkillBlock(followUp[0]);
-    assert.ok(block, "Pi did not expand deliberate-inquiry");
-    const { name, location, content, userMessage } = block;
-    const [references, ...instructions] = content.split("\n\n");
-    assert.ok(references.includes(dirname(path)), "Missing reference directory");
-    assert.equal(instructions.join("\n\n"), body);
-    return { name, location, userMessage };
-  } finally {
-    session.dispose();
-  }
-}
 
 export default function (pi: ExtensionAPI) {
   const output = process.env.PROBE_FILE;
@@ -63,10 +20,7 @@ export default function (pi: ExtensionAPI) {
     });
     const before = snapshot();
     const mode = process.env.PROBE_MODE;
-    let expansion;
-    if (mode === "expandInquiry") {
-      expansion = await expandInquiry(ctx.cwd, getAgentDir());
-    } else if (mode) {
+    if (mode) {
       // --no-mcp disables the built-in connector, not third-party registration.
       const names = mode === "override" ? ["read"] : ["extra_tool", "mcp__late__test", "subagent"];
       if (mode === "leaf") names.push("list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource");
@@ -103,7 +57,7 @@ export default function (pi: ExtensionAPI) {
     writeFileSync(output, JSON.stringify({
       version: VERSION, root: getPackageDir(), entry: process.argv[1], agentDir: getAgentDir(),
       model: [ctx.model?.provider, ctx.model?.id], settings: pi.getSettings(),
-      commands, advertised, expansion,
+      commands, advertised,
       before, after: snapshot(),
       custom: ctx.sessionManager.getBranch().filter(e => e.type === "custom").map(e => e.customType),
     }), { flag: "wx" });

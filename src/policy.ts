@@ -21,7 +21,7 @@ export function selectModel(ctx: ExtensionContext, requested?: string): Selectio
   return { provider, id, selector: `${provider}/${id}`, name: model.name };
 }
 
-export function verifyModel(ctx: ExtensionContext, selection: Selection, scoped: boolean) {
+function verifyModel(ctx: ExtensionContext, selection: Selection, scoped: boolean) {
   const { provider, id } = selection;
   const exact = (model: { provider: string; id: string }) => model.provider === provider && model.id === id;
   // Pi's named lookup is case-insensitive, and searches the whole provider catalog, not just available models.

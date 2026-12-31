@@ -1,7 +1,7 @@
 {
   "name": "system2-pi-skills",
-  "version": "0.1.0",
-  "description": "Pi skills for deliberate inquiry, independent consultation, and iterative work with fresh-context agents.",
+  "version": "0.2.0",
+  "description": "Pi skills for independent consultation and iterative work with fresh-context agents.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -15,7 +15,6 @@
     "extensions/index.ts",
     "src/*.ts",
     "skills/consult/SKILL.md",
-    "skills/deliberate-inquiry/SKILL.md",
     "skills/stateless-loop/SKILL.md"
   ],
   "pi": {

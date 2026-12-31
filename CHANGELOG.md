@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0]
+
+### Removed
+
+- Retired `/skill:deliberate-inquiry` and `system2_inquiry` from this package as deliberate inquiry graduates into System2 Core `1.7.1`, preventing duplicate skill or tool registration under Pi's first-wins loading.
+- `/skill:consult` (`system2_consult`) and `/skill:stateless-loop` (`system2_stateless_loop`) remain unchanged.
+
 ## [0.1.0]
 
 ### Added
