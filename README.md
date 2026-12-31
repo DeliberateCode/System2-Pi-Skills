@@ -2,7 +2,7 @@
 
 **`/skill:consult`** gets a fresh, inspection-only opinion. **`/skill:stateless-loop`** runs successive fresh workers on one authorized change. They share your files, not conversation history. A loop can edit files and run commands.
 
-> Deliberate inquiry (`/skill:deliberate-inquiry` and `system2_inquiry`) graduated into System2 Core `1.7.1` and was retired from this package in `0.2.0`, so only one package supplies it. With Core `1.7.0` or older, this version leaves you without inquiry until you update Core. If you still have version `0.1.0` alongside Core `1.7.1`, Core uses the `system2_inquiry` tool from `0.1.0` and `/system2-doctor` reports it.
+> Deliberate inquiry (`/skill:deliberate-inquiry` and `system2_inquiry`) graduated into System2 Core `1.7.1` and was retired from this package in `0.2.0`, so only one package supplies it. To keep inquiry available throughout, update Core to `1.7.1` first, then this package. In between, Core uses the `system2_inquiry` tool from version `0.1.0`, and `/system2-doctor` reports it. With Core `1.7.0` or older, version `0.2.0` leaves you without inquiry until you update Core.
 
 ## Load the package
 
