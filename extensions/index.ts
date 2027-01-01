@@ -1,12 +1,12 @@
 import {
   VERSION, type ExtensionAPI, type ExtensionContext, type AgentToolUpdateCallback,
 } from "@earendil-works/pi-coding-agent";
-import { consultBot } from "../src/direct.ts";
+import { consultEvidence } from "../src/direct.ts";
 import { consultSchema, loopSchema, validate } from "../src/input.ts";
 import { loop } from "../src/loop.ts";
 import { observeInspection, selectModel } from "../src/policy.ts";
 import { excerpt, Failure, result, type Evidence } from "../src/results.ts";
-import { capture, type Session } from "../src/session.ts";
+import { capture, evidenceFlag, type Session } from "../src/session.ts";
 import { worker } from "../src/worker.ts";
 
 export default function (pi: ExtensionAPI): void {
@@ -15,10 +15,15 @@ export default function (pi: ExtensionAPI): void {
     throw new Error("system2-pi-skills requires Pi 1.10.0 or newer with registerTool, session events and bounded pi.exec.");
   }
 
+  pi.registerFlag(evidenceFlag, {
+    type: "boolean", default: false,
+    description: "Allow confirmed tool-free consultation without agent hooks; disable inspection and loop workers.",
+  });
+
   let session: Session | Failure | undefined;
   let busy = false;
   function reset() {
-    if (session && !(session instanceof Failure)) session.bot?.lifetime.abort();
+    if (session && !(session instanceof Failure)) session.lifetime.abort();
     session = undefined;
   }
   pi.on("session_start", async (_event, ctx) => {
@@ -53,12 +58,14 @@ export default function (pi: ExtensionAPI): void {
       signal?.throwIfAborted();
       const base = baseline(ctx);
       if (kind === "loop") {
-        if (base.bot) throw new Failure("Stateless loops cannot omit transient system prompts.");
         if (busy) throw new Failure("A stateless loop is already busy in this extension instance.");
         busy = true;
         owner = true;
       }
       const input = structuredClone(kind === "loop" ? validate(loopSchema, params) : validate(consultSchema, params));
+      if (base.evidenceOnly && ("task" in input || input.mode !== "evidence")) {
+        throw new Failure("This launch prohibits inspection and stateless-loop workers.");
+      }
       const model = selectModel(ctx, input.model);
       evidence.model = model.selector;
       evidence.sameModel = model.provider === ctx.model?.provider && model.id === ctx.model.id;
@@ -70,7 +77,7 @@ export default function (pi: ExtensionAPI): void {
         return result({ ...evidence, ...outcome });
       }
       progress(`Fresh consultation · ${model.selector}${evidence.sameModel ? " (same as parent)" : ""}`);
-      if (base.bot) return await consultBot(run, input, evidence, base.bot.lifetime.signal);
+      if (input.mode === "evidence") return await consultEvidence(run, input, evidence);
       const response = await worker(run, input);
       signal?.throwIfAborted();
       const text = excerpt(response, 32 * 1024);
@@ -88,7 +95,7 @@ export default function (pi: ExtensionAPI): void {
   pi.registerTool({
     name: "system2_consult",
     label: "Consult",
-    description: "Ask for a fresh assessment. In Orca bot chats: tool-free, requires confirmation; include authorized evidence and applicable constraints in context. Elsewhere: inspection only. No shell or edits. Defaults to the current model and 900 seconds. Assessment shortened after 32 Ki characters.",
+    description: "Get a fresh assessment. Default inspect: read-only checkout review. Evidence: confirmed, tool-free review of supplied material only; include authorized evidence and limits. No shell or edits. Defaults to the current model and 900 seconds. Assessment shortened after 32 Ki characters.",
     exposure: "model-only",
     parameters: consultSchema,
     prepareArguments: args => validate(consultSchema, args),

@@ -79,6 +79,8 @@ export async function fake(replies = [], options = {}) {
   };
   install({
     on: (event, handler) => { events[event] = handler; },
+    registerFlag: () => {},
+    getFlag: options.getFlag ?? (() => false),
     registerTool: tool => { tools[tool.name] = tool; },
     getAllTools: () => (options.parent ?? host.after).all,
     getActiveTools: () => (options.parent ?? host.after).active,

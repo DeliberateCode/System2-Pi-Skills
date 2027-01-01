@@ -12,6 +12,7 @@ const shared = {
 
 export const consultSchema = Type.Object({
   question: nonblank,
+  mode: Type.Optional(Type.Union([Type.Literal("inspect"), Type.Literal("evidence")])),
   ...shared,
   timeoutSeconds: duration,
 }, { additionalProperties: false });

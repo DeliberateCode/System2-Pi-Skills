@@ -1,6 +1,6 @@
 # System2-Pi-Skills
 
-**`/skill:consult`** gets a fresh, inspection-only opinion. **`/skill:stateless-loop`** runs successive fresh workers on one authorized change. Ordinary Pi workers share your files, not conversation history. In an Orca bot chat the reviewer gets only what you supply. A loop can edit files and run commands.
+**`/skill:consult`** gets a fresh assessment of your checkout or supplied evidence. **`/skill:stateless-loop`** runs successive fresh workers on one authorized change. Workers share your files, not conversation history. A loop can edit files and run commands.
 
 > Deliberate inquiry (`/skill:deliberate-inquiry` and `system2_inquiry`) graduated into System2 Core `1.7.1` and was retired from this package in `0.2.0`, so only one package supplies it. To keep inquiry available throughout, update Core to `1.7.1` first, then this package. In between, Core uses the `system2_inquiry` tool from version `0.1.0`, and `/system2-doctor` reports it. With Core `1.7.0` or older, version `0.2.0` leaves you without inquiry until you update Core.
 
@@ -52,21 +52,17 @@ Loading starts no workers. Each skill guides the parent model to turn your reque
 
 For a diff review, supply the diff as context: the consulting worker has no shell.
 
-### In an Orca bot chat
+### Consultation modes
 
-Use the same command, but include the relevant excerpts and constraints. For example:
+**Inspect** (default) starts a fresh Pi worker to inspect the checkout, as in the parser example above. **Evidence** makes one tool-free request through Pi's configured model registry. It sends fixed review instructions and the supplied question and context, not files, history or parent instructions. It cannot verify the supplied facts independently.
 
 ```text
-/skill:consult Does the proposed limit cover peak usage? Limit: 14 concurrent jobs. Peak: 17. Assess capacity only.
+/skill:consult Use only this evidence: capacity 14 jobs, peak demand 17. What is the shortfall?
 ```
 
-Pi shows the selected model and the exact question and context before sending. Choose **Send this request once** only if those inputs are authorized and complete. Otherwise choose **Do not send**. There is no unattended fallback.
+In interactive Pi, scroll through the model and complete assignment in the editor. Submit unchanged, then choose **Send this request once**. Editing, cancelling or declining sends nothing. Include applicable constraints and omit secrets. The parent session can retain tool inputs.
 
-The package makes one fresh request through Pi's configured model registry. It supplies a fixed review instruction and the approved assignment, not the chat, bot instructions, memory, working directory or tools. No subprocess starts. This does **not** filter private information out of text you or the parent model explicitly include. Review the preview; never include secrets. The parent chat can retain it.
-
-The parent still controls tool access, trust and model scope. A direct request does **not** run the parent agent's prompt or provider-request hooks. If policy requires those hooks, or required restrictions cannot be carried into the question, do not use this mode. Trusted extensions and the configured provider still run with their normal permissions.
-
-Only interactive, unlinked Orca bot homes with a recognized session instructions file are eligible. Launch checks narrow when to offer the dialog; they do not authenticate the origin or meaning of instructions. Additional project context, ambiguous overrides, changes during confirmation and missing or declined approval prevent dispatch. Bot stateless loops stay blocked. No Orca patch is needed.
+**Authorization:** Direct requests skip the parent agent's prompt and provider-request hooks. Do not use evidence mode if policy requires them. RPC clients and sessions with a transient system prompt require a trusted launcher to pass the bare Pi extension flag `--system2-evidence-only` (place it before another option or `--`). This disables both inspection and loop workers. Only opt in if policy permits direct requests and the client supports the full `editor` preview and explicit `select` confirmation. Neither a tool argument nor confirmation grants this launch permission. Unsupported configurations fail rather than switch modes.
 
 ## Choose a worker model
 
@@ -92,10 +88,10 @@ These are model-only Pi tools, not shell commands or `codemode` functions. Omit 
 
 | Tool | Required nonblank strings | Optional fields |
 | --- | --- | --- |
-| `system2_consult` | `question` | `timeoutSeconds` (900) |
+| `system2_consult` | `question` | `mode` (`inspect` by default, or `evidence`), `timeoutSeconds` (900) |
 | `system2_stateless_loop` | `task` (goal and completion criteria), `scope` (authorized changes and boundaries) | `maxPasses` (positive safe integer, default 3), `workerTimeoutSeconds` (900), `check` |
 
-Both also accept `context` (string, up to 256 KiB UTF-8), `model` (exact selector above) and `thinking` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`). Pi adjusts thinking to model capabilities; omission uses child defaults. Timeouts are numbers from `0.001` to `2147483.647` seconds, rounded down to whole milliseconds.
+Both also accept `context` (string, up to 256 KiB UTF-8), `model` (exact selector above) and `thinking` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`). Pi adjusts thinking to model capabilities; omission uses child defaults for workers or the current thinking level for evidence. Timeouts are numbers from `0.001` to `2147483.647` seconds, rounded down to whole milliseconds.
 
 Example `check` for the parser request:
 
@@ -131,11 +127,11 @@ Look for the selected model, attempts, summary and any blocker or diagnostic. Th
 ## Boundaries and recovery
 
 - **One writer.** Each `--no-session` worker inherits the same canonical working directory, agent directory, environment and applicable context. No alternate `cwd` or resumable loop. Wait before assigning another writer: the overlap guard covers one extension instance only. Failure, cancellation and unloading don't undo edits.
-- **Tools, not a sandbox.** Outside the tool-free Orca mode, consult selects `read`, `grep`, `find`, `ls`; loops add `edit`, `write`, `bash`. Neither gets MCP tools or resources, `codemode`, `tool_search`, `subagent` or the utilities. Trusted extensions can still run code or alter behavior. Scope doesn't confine filesystem access.
+- **Tools, not a sandbox.** Inspection selects `read`, `grep`, `find`, `ls`; loops add `edit`, `write`, `bash`. Neither gets MCP tools or resources, `codemode`, `tool_search`, `subagent` or the utilities. Trusted extensions can still run code or alter behavior. Scope doesn't confine filesystem access.
 - **Parent restrictions.** A plain `--tools` allowlist overrides `defaultTools`, `--no-tools` and `--no-builtin-tools`. A modifier-only list adjusts the defaults or starts with no built-ins under either disabling flag. Missing, excluded or visibly overridden required built-ins prevent launch. Workers can use `grep`, `find` and `ls` when they're merely off by default. A removal recorded on the current session branch blocks launch until the tool is active again. The runner also detects withdrawals of tools it saw active on that branch at session start or before a worker, but can miss unrecorded changes between checks.
 - **Trust.** Workers reuse established trust only for the same protected project, otherwise `--no-approve`. The runner saves no trust decisions. It rechecks directories, trust, whether protected resources exist and enabled filesystem extension entries before launch, not file contents or subsequent changes. Review changes before reloading. Context files can load without trust.
 - **Configuration.** Use the Pi CLI with normal provider and policy configuration. Workers support local resource paths, discovery and context restrictions, offline mode and model scope. Missing resources, inline CLI keys, transient system prompts, unknown extension flags or nonlocal transient sources can prevent dispatch. If a `No models match pattern` warning could refer to the selected model, the runner returns `failed` even if the worker answered.
-- **Finite input and output.** For subprocess workers, assignments travel as JSON data in one prompt argument; envelopes over 64 KiB use a private temporary `@file` removed during cleanup. OS argument, memory and model context limits still apply. Each worker and check has a separate 16 MiB combined stdout/stderr cap; overflow fails the run. Returned assessments are shortened after 32,768 UTF-16 units, summaries and diagnostics after 2,048, check names after 256. Parent sessions can retain tool inputs and results.
+- **Finite input and output.** Worker assignments travel as JSON data in one prompt argument; envelopes over 64 KiB use a private temporary `@file` removed during cleanup. OS argument, memory and model context limits still apply. Each worker and check has a separate 16 MiB combined stdout/stderr cap; overflow fails the run. Returned assessments are shortened after 32,768 UTF-16 units, summaries and diagnostics after 2,048, check names after 256. Parent sessions can retain tool inputs and results.
 - **Cancellation.** Press `Escape` to abort in Pi. Terminating the active worker or check can take time. Keep work in the foreground: detached descendants may survive.
 - **System2.** This package does not activate workflows, replace `subagent` or advance gates. During an active workflow only the lead dispatches utilities. Specialists return to the lead; the extension rejects recognized specialist prompts. Workers must not delegate, widen scope, weaken acceptance criteria or ship. No outcome grants approval.
 

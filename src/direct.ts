@@ -2,7 +2,7 @@ import { SettingsManager, type ExtensionContext } from "@earendil-works/pi-codin
 import type { Consult } from "./input.ts";
 import { verifyModel } from "./policy.ts";
 import { excerpt, Failure, result, type Evidence } from "./results.ts";
-import { revalidate } from "./session.ts";
+import { evidenceFlag, revalidate } from "./session.ts";
 import type { Run } from "./worker.ts";
 
 const instructions = "Give an independent assessment of the supplied question using only the supplied evidence. " +
@@ -15,8 +15,8 @@ async function receive(stream: ReturnType<ExtensionContext["modelRegistry"]["str
   let bytes = 0;
   for await (const event of stream) {
     signal.throwIfAborted();
-    if (event.type === "done") return event.message;
-    if (event.type === "error") break;
+    if (event.type === "done" && event.reason === "stop") return event.message;
+    if (event.type === "error" || event.type === "done") break;
     if (event.type.startsWith("toolcall")) throw new Failure("Unexpected reviewer tool call.");
     if ("delta" in event && (bytes += Buffer.byteLength(event.delta)) > limit) {
       throw new Failure("Consultation exceeded 16 MiB.");
@@ -25,37 +25,50 @@ async function receive(stream: ReturnType<ExtensionContext["modelRegistry"]["str
   throw new Failure("No complete reviewer response. Check Pi provider configuration.");
 }
 
-export async function consultBot(run: Run, input: Consult, evidence: Evidence, lifetime: AbortSignal) {
+export async function consultEvidence(run: Run, input: Consult, evidence: Evidence) {
   const { ctx, pi, base, model } = run;
   const timeout = AbortSignal.timeout(Math.floor((input.timeoutSeconds ?? 900) * 1000));
   const controller = new AbortController();
-  const signal = AbortSignal.any([controller.signal, timeout, lifetime, ...(run.signal ? [run.signal] : [])]);
+  const signal = AbortSignal.any([controller.signal, timeout, base.lifetime.signal, ...(run.signal ? [run.signal] : [])]);
   const interrupted = Promise.withResolvers<never>();
   const stop = () => interrupted.reject(signal.reason);
   signal.addEventListener("abort", stop, { once: true });
   async function check() {
     await Promise.race([revalidate(ctx, base), interrupted.promise]);
     signal.throwIfAborted();
-    if (!run.current() || !pi.getActiveTools().includes("system2_consult") || !ctx.modelRegistry.streamSimple) {
-      throw new Failure("Consultation is unavailable in this session.");
+    if (!run.current() || ctx.mode !== base.mode || !ctx.hasUI || !ctx.ui?.editor || !ctx.ui.select ||
+        !pi.getActiveTools().includes("system2_consult") || !ctx.modelRegistry.streamSimple) {
+      throw new Failure("Evidence consultation requires an active session with review and confirmation dialogs.");
     }
+    const authorized = base.evidenceOnly ? pi.getFlag(evidenceFlag) === true : ctx.mode === "tui";
+    if (!authorized) throw new Failure("This launch does not authorize direct model requests.");
     return verifyModel(ctx, model, base.scoped || !!pi.getSettings().enabledModels?.length);
   }
 
   try {
     signal.throwIfAborted();
-    await check();
+    const { api, baseUrl } = await check();
     const prompt = ctx.getSystemPrompt();
-    // Review the exact immutable assignment, not a model-supplied summary.
-    // A question (not a permission prompt) avoids generic tool auto-approval.
-    const assignment = JSON.stringify({ question: input.question, context: input.context });
-    const title = "Send to " + model.selector + " without tools, session prompts or Pi agent request hooks? " +
-      "Decline if any required policy depends on them, any review limits are missing, or the data is private.\n\n" + assignment;
-    const choice = await Promise.race([ctx.ui.select(title, ["Do not send", send], { signal }), interrupted.promise]);
+    const assignment = JSON.stringify({ question: input.question, context: input.context }, null, 2);
+    // Dialog titles can be clipped. Pi's editor scrolls; never send edited or truncated text.
+    const preview = model.selector + "\n\n" + assignment;
+    const reviewed = await Promise.race([
+      ctx.ui.editor("Review evidence (scroll with arrows). Submit unchanged to continue; Esc cancels.", preview),
+      interrupted.promise,
+    ]);
+    signal.throwIfAborted();
+    const title = "Send to " + model.selector + " without tools, parent prompts or agent provider-request hooks? " +
+      "Decline if policy requires them.";
+    const choice = reviewed === preview && await Promise.race([
+      ctx.ui.select(title, ["Do not send", send], { signal }), interrupted.promise,
+    ]);
     if (choice !== send) return result({ ...evidence, outcome: "cancelled", reason: "Review not authorized. Nothing sent." });
 
     const selected = await check();
-    if (ctx.getSystemPrompt() !== prompt) throw new Failure("Session instructions changed during confirmation.");
+    if (ctx.getSystemPrompt() !== prompt || selected.api !== api || selected.baseUrl !== baseUrl ||
+        (!input.model && (ctx.model?.provider !== model.provider || ctx.model.id !== model.id))) {
+      throw new Failure("Session instructions or model changed during confirmation.");
+    }
     const pinned = { ...selected };
     if (selected.compat && "allowedFallbackModels" in selected.compat) {
       const { allowedFallbackModels: _, ...compat } = selected.compat;

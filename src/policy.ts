@@ -74,7 +74,6 @@ function matchesTool(pattern: string, name: string) {
 
 export function workerArgs(pi: ExtensionAPI, ctx: ExtensionContext, base: Session, model: Selection,
   loop: boolean, thinking?: string) {
-  if (base.bot) throw new Failure("Cannot start a worker with transient system prompts.");
   if (!pi.getAllTools || !pi.getActiveTools || !pi.getSettings) {
     throw new Failure("Missing getAllTools, getActiveTools or getSettings. Use Pi 1.10.0 or newer.");
   }
