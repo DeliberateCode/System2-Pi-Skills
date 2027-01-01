@@ -6,6 +6,7 @@ import {
   DefaultPackageManager, getAgentDir, getPackageDir, hasTrustRequiringProjectResources,
   parseArgs, SettingsManager, type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import { botContext } from "./bot.ts";
 import { Failure } from "./results.ts";
 
 function installation() {
@@ -33,17 +34,21 @@ function localPath(path: string) {
   return path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(path);
 }
 
-function controls() {
+function controls(ctx: ExtensionContext) {
   const options: string[] = [];
   for (let i = 2; i < process.argv.length && process.argv[i] !== "--"; i++) {
     if (process.argv[i] === "--agent-dir") i++;
     else options.push(process.argv[i]);
   }
   const args = parseArgs(options);
-  if (args.apiKey !== undefined || args.systemPrompt !== undefined || args.appendSystemPrompt ||
+  if (args.apiKey !== undefined || args.systemPrompt !== undefined ||
       args.unknownFlags.size || args.diagnostics.some(d => d.type === "error")) {
     throw new Failure("Cannot reproduce transient CLI keys, system prompts or extension flags. Use normal Pi configuration.");
   }
+  // A missing append in a structured bot home must not fall back to a
+  // subprocess that inherits the bot's directory and environment.
+  const botHome = process.env.ORCA_STRUCTURED_SESSION === "1" && existsSync(join(ctx.cwd, "bot.json"));
+  const bot = args.appendSystemPrompt || botHome ? botContext(ctx, args, options) : undefined;
   const flags: string[] = [];
   if (args.offline) flags.push("--offline");
   if (args.noExtensions) flags.push("--no-extensions");
@@ -64,7 +69,7 @@ function controls() {
     }
   }
   return {
-    flags, extensions, resources, noExtensions: args.noExtensions, denied: args.projectTrustOverride === false,
+    bot, flags, extensions, resources, noExtensions: args.noExtensions, denied: args.projectTrustOverride === false,
     noTools: args.noTools || args.noBuiltinTools, tools: args.tools, excluded: args.excludeTools ?? [],
     scoped: !!args.models?.length,
   };
@@ -114,7 +119,7 @@ export async function capture(ctx: ExtensionContext, observedInspection: Session
       !DefaultPackageManager.prototype.resolveExtensionSources) {
     throw new Failure("Missing Pi trust, CLI or package discovery APIs. Use Pi 1.10.0 or newer.");
   }
-  const base = { ...location(ctx), ...installation(), ...controls() };
+  const base = { ...location(ctx), ...installation(), ...controls(ctx) };
   if (base.denied && base.trusted) throw new Failure("Pi trust conflicts with --no-approve. Start a fresh session.");
   return { ...base, observedInspection, entries: await inventory(base) };
 }
@@ -128,4 +133,5 @@ export async function revalidate(ctx: ExtensionContext, base: Session) {
   if (await inventory(base) !== base.entries) {
     throw new Failure("Enabled Pi extension entries changed. Reload Pi before starting another worker.");
   }
+  base.bot?.verify(ctx);
 }

@@ -1,6 +1,7 @@
 import {
   VERSION, type ExtensionAPI, type ExtensionContext, type AgentToolUpdateCallback,
 } from "@earendil-works/pi-coding-agent";
+import { consultBot } from "../src/direct.ts";
 import { consultSchema, loopSchema, validate } from "../src/input.ts";
 import { loop } from "../src/loop.ts";
 import { observeInspection, selectModel } from "../src/policy.ts";
@@ -16,8 +17,12 @@ export default function (pi: ExtensionAPI): void {
 
   let session: Session | Failure | undefined;
   let busy = false;
-  pi.on("session_start", async (_event, ctx) => {
+  function reset() {
+    if (session && !(session instanceof Failure)) session.bot?.lifetime.abort();
     session = undefined;
+  }
+  pi.on("session_start", async (_event, ctx) => {
+    reset();
     try {
       const observed: Session["observedInspection"] = new Map();
       observeInspection(ctx, pi.getActiveTools?.() ?? [], observed);
@@ -26,7 +31,7 @@ export default function (pi: ExtensionAPI): void {
       session = error instanceof Failure ? error : new Failure("Cannot identify the Pi CLI or session directories. Restart in Pi 1.10.0 or newer.");
     }
   });
-  pi.on("session_shutdown", () => { session = undefined; });
+  pi.on("session_shutdown", reset);
 
   function baseline(ctx: ExtensionContext): Session {
     if (!ctx.getSystemPrompt) throw new Failure("Missing getSystemPrompt. Use Pi 1.10.0 or newer.");
@@ -48,6 +53,7 @@ export default function (pi: ExtensionAPI): void {
       signal?.throwIfAborted();
       const base = baseline(ctx);
       if (kind === "loop") {
+        if (base.bot) throw new Failure("Stateless loops cannot omit transient system prompts.");
         if (busy) throw new Failure("A stateless loop is already busy in this extension instance.");
         busy = true;
         owner = true;
@@ -64,6 +70,7 @@ export default function (pi: ExtensionAPI): void {
         return result({ ...evidence, ...outcome });
       }
       progress(`Fresh consultation · ${model.selector}${evidence.sameModel ? " (same as parent)" : ""}`);
+      if (base.bot) return await consultBot(run, input, evidence, base.bot.lifetime.signal);
       const response = await worker(run, input);
       signal?.throwIfAborted();
       const text = excerpt(response, 32 * 1024);
@@ -81,7 +88,7 @@ export default function (pi: ExtensionAPI): void {
   pi.registerTool({
     name: "system2_consult",
     label: "Consult",
-    description: "Ask a fresh inspection-only Pi worker for an assessment. No shell or edits. Defaults to the current model and 900 seconds. Assessment shortened after 32 Ki characters.",
+    description: "Ask for a fresh assessment. In Orca bot chats: tool-free, requires confirmation; include authorized evidence and applicable constraints in context. Elsewhere: inspection only. No shell or edits. Defaults to the current model and 900 seconds. Assessment shortened after 32 Ki characters.",
     exposure: "model-only",
     parameters: consultSchema,
     prepareArguments: args => validate(consultSchema, args),
