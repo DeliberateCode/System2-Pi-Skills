@@ -24,11 +24,15 @@ async function session({ flags = [], mode = "tui", getFlag, edit, select, reply,
 }
 
 test("omitted mode and explicit inspect run the same inspection worker", async () => {
-  const f = await fake([answer("ok"), answer("ok")]);
-  for (const params of [question, { ...question, mode: "inspect" }]) {
+  // Compare the actual assignment, not the unique temporary path used for each @file.
+  const invocation = ({ command, args, file }) => [command, ...args.slice(0, -1), file?.text ?? args.at(-1)];
+  for (const params of [question, { ...question, context: "x".repeat(70000) }]) {
+    const f = await fake([answer("ok"), answer("ok")]);
     assert.equal((await f.consult(params)).outcome, "completed");
+    assert.equal((await f.consult({ ...params, mode: "inspect" })).outcome, "completed");
+    assert.deepEqual(invocation(f.calls[0]), invocation(f.calls[1]));
   }
-  assert.deepEqual(f.calls[0].args, f.calls[1].args);
+  const f = await fake();
   await assert.rejects(f.consult({ ...input, mode: "auto" }), /Invalid/);
   await assert.rejects(f.consult({ ...input, authorized: true }), /Invalid/);
 });

@@ -1,0 +1,36 @@
+name: Native Windows
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prepare Pi 1.10.0 in a temporary directory
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'Pi CLI'
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund '@earendil-works/pi-coding-agent@1.10.0'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "PI_CLI_JS=$prefix\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js" >> $env:GITHUB_ENV
+      - name: Run offline tests including real Pi workers
+        run: npm test
+      - name: Load the unpacked release in Pi
+        run: |
+          $archive = npm pack --silent --ignore-scripts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          tar -xf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/load.mjs "$env:RUNNER_TEMP\package"

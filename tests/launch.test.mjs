@@ -3,7 +3,7 @@ import test from "node:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { answer, assignment, check, fake, host, model, question, report, scratch, sdk, task } from "./fixtures/host.mjs";
-import { probe, project, utilities, verifyLoad } from "./load.mjs";
+import { probe, project, runPi, utilities, verifyLoad } from "./load.mjs";
 
 const inspection = "read,grep,find,ls";
 const excluded = ["mcp__*", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource",
@@ -43,9 +43,23 @@ test("raw arguments and execution both reject coercion, invalid thinking and inv
   assert.equal(f.calls.length, 0);
 });
 
+test("offline Pi dispatches both workers with long input and checks literal arguments without a shell", () => {
+  const dir = mkdtempSync(join(scratch, "worker space-"));
+  mkdirSync(join(dir, "work"));
+  const run = runPi(dir, ["-e", project, "-e", join(import.meta.dirname, "fixtures/offline.ts"),
+    "--model", "fixture/offline", "--", "start"]);
+  const results = run.stdout.trimEnd().split("\n").map(line => JSON.parse(line))
+    .filter(event => event.type === "tool_execution_end").map(event => event.result.details);
+  assert.deepEqual(results.map(r => r?.outcome), ["completed", "check_passed"], JSON.stringify(results));
+  assert.equal(results[0].response, "inspection received");
+  assert.equal(results[1].summary, "repair received");
+  assert.equal(results[1].check.code, 0);
+  assert.deepEqual(readdirSync(dir).filter(p => p.startsWith("pi-leaf-")), []);
+});
+
 test("script launch uses one literal assignment, canonical cwd and preserved controls, not parent messages", async () => {
   const link = join(scratch, "link");
-  symlinkSync(mkdtempSync(join(scratch, "canonical-")), link);
+  symlinkSync(mkdtempSync(join(scratch, "canonical-")), link, process.platform === "win32" ? "junction" : "dir");
   const ext = join(project, "extensions/index.ts");
   const f = await fake([answer("assessment")], {
     cwd: link, trusted: true, flags: ["--continue", "--agent-dir", sdk.getAgentDir(), "-e", ext,
@@ -64,19 +78,64 @@ test("script launch uses one literal assignment, canonical cwd and preserved con
   const [call] = f.calls;
   assert.equal(call.command, process.execPath);
   assert.deepEqual(call.args.slice(0, -1), [
-    realpathSync(host.entry), "--mode", "json", "--no-session", "--agent-dir", sdk.getAgentDir(),
+    realpathSync.native(host.entry), "--mode", "json", "--no-session", "--agent-dir", sdk.getAgentDir(),
     "--provider", "p", "--model", "p/x", "--thinking", "xhigh", "--offline", "--no-context-files",
     "-e", ext, "--no-approve", "--tools", inspection, "--no-mcp", "--exclude-tools", excluded + ",other", "--",
   ]);
   assert.deepEqual(call.opts, { cwd: realpathSync(link), signal, timeout: 900000, maxBuffer: 16 * 1024 ** 2 });
-  assert.match(call.args.at(-1), /^You are a bounded leaf worker/);
-  assert.doesNotMatch(call.args.at(-1), /parent data|Parent context/);
-  assert.deepEqual(sdk.parseArgs(call.args.slice(-2)).messages, [call.args.at(-1)]);
+  const prompt = call.file?.text ?? call.args.at(-1);
+  assert.match(prompt, /^You are a bounded leaf worker/);
+  assert.doesNotMatch(prompt, /parent data|Parent context/);
+  if (process.platform === "win32") assert.equal(call.args.at(-1), "@" + call.file.path);
+  else assert.deepEqual(sdk.parseArgs(call.args.slice(-2)).messages, [prompt]);
   assert.deepEqual(assignment(call), input);
 });
 
+test("Windows standalone launch avoids the command-line limit and does not use a shell shim", async t => {
+  t.mock.property(process, "platform", "win32");
+  const command = join(scratch, "pi.exe");
+  const entry = "B:\\~BUN\\root\\cli.js";
+  const f = await fake([answer("ok")], { command, entry, flags: ["--no-extensions"] });
+  const input = { ...question, context: "x".repeat(36000) + literal };
+  const result = await f.consult(input);
+  assert.equal(result.outcome, "completed", result.reason);
+  const [call] = f.calls;
+  assert.equal(call.command, command);
+  assert.equal(call.args[0], "--mode");
+  assert.equal(call.args.at(-1), "@" + call.file.path);
+  assert.deepEqual(assignment(call), input);
+  assert.equal(existsSync(call.file.path), false);
+  const denied = await fake([], { command, entry });
+  assert.match((await denied.loop({ ...task, check: { command: "npm.cmd", args: ["test"] } })).reason, /executable/i);
+  assert.equal(denied.calls.length, 0);
+  for (const name of ["node.exe", "bun.exe", "unknown.exe"]) {
+    const other = await fake([], { command: join(scratch, name), entry });
+    assert.equal((await other.consult()).outcome, "failed");
+    assert.equal(other.calls.length, 0);
+  }
+});
+
+test("Windows drive paths, shell paths and file URLs resolve to the same local resource", async t => {
+  const { localPath } = await import("../src/session.ts");
+  t.mock.property(process, "platform", "win32");
+  const expected = "D:\\Projects\\Pi Skills";
+  for (const path of [expected, "D:/Projects/Pi Skills", "file:///D:/Projects/Pi%20Skills",
+    "/d/Projects/Pi Skills", "/mnt/d/Projects/Pi Skills", "/cygdrive/d/Projects/Pi Skills"]) {
+    assert.equal(localPath(path), expected);
+  }
+});
+
+test("drive-relative paths, network shares and remote sources do not become local Windows resources", async t => {
+  t.mock.property(process, "platform", "win32");
+  for (const path of ["C:relative", "\\\\server\\share\\skill", "file://server/share/skill", "https://example.invalid", "npm:fixture", "git:fixture"]) {
+    const f = await fake([], { flags: ["--skill", path] });
+    assert.match((await f.consult()).reason, /Transient resources.*local paths/);
+    assert.equal(f.calls.length, 0);
+  }
+});
+
 test("standalone invocation has no script argument; unknown installations fail closed", async () => {
-  const command = join(scratch, "pi");
+  const command = join(scratch, process.platform === "win32" ? "pi.exe" : "pi");
   const f = await fake([answer("ok")], { command, entry: "/$bunfs/root/cli.js" });
   const params = { question: "@not-a-file" + literal };
   assert.equal((await f.consult({ ...params, timeoutSeconds: 1.25 })).outcome, "completed");
@@ -101,10 +160,10 @@ test("large UTF-8 leaf data survives @file and is removed on success, launch or 
     if (reply) {
       const [call] = f.calls;
       assert.equal(call.args.at(-2), "--");
-      assert.match(call.args.at(-1), /^@\//);
+      assert.equal(call.args.at(-1), "@" + call.file.path);
       assert.deepEqual(sdk.parseArgs(call.args.slice(-2)).fileArgs, [call.file.path]);
       assert.equal(dirname(dirname(call.file.path)), scratch);
-      assert.equal(call.file.mode, 0o600);
+      if (process.platform !== "win32") assert.equal(call.file.mode, 0o600);
       assert.deepEqual(assignment(call), input);
       assert.equal(existsSync(dirname(call.file.path)), false);
     }
@@ -279,7 +338,7 @@ test("refuse specialist callers, incompatible tools and unreproducible transient
       assert.equal((await restored.loop()).outcome, "worker_reported_complete");
     }
     assert.equal(restored.calls.length, 6);
-    for (const call of restored.calls) assert.doesNotMatch(call.args.at(-1), /branch-only|toolsAdded|toolsRemoved/);
+    for (const call of restored.calls) assert.doesNotMatch(call.file?.text ?? call.args.at(-1), /branch-only|toolsAdded|toolsRemoved/);
   }
 });
 

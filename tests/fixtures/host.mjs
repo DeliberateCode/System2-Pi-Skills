@@ -14,11 +14,13 @@ export const scratch = mkdtempSync(join(import.meta.dirname, "host-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 const agent = join(scratch, "agent");
 mkdirSync(agent);
-// node:os reads native TMPDIR, not a replacement process.env object.
-process.env.TMPDIR = scratch;
+// node:os reads native temp variables, not a replacement process.env object.
+process.env.TMPDIR = process.env.TEMP = process.env.TMP = scratch;
 process.env = {
   // Pi excludes ~/.agents/skills from *project* trust by comparing the real home path.
-  HOME: process.env.HOME, TMPDIR: scratch, PATH: process.env.PATH, SYSTEM2_PI_DIR: process.env.SYSTEM2_PI_DIR,
+  HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, SystemRoot: process.env.SystemRoot,
+  TMPDIR: scratch, TEMP: scratch, TMP: scratch, PATH: process.env.PATH, SYSTEM2_PI_DIR: process.env.SYSTEM2_PI_DIR,
+  PI_CLI_JS: process.env.PI_CLI_JS,
   PI_OFFLINE: "1", PI_CODING_AGENT_DIR: agent,
 };
 assert.equal(tmpdir(), scratch);
