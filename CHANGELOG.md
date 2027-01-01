@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0]
+
+### Added
+
+- Native Windows support for `/skill:consult` and `/skill:stateless-loop`. Workers reuse the running Pi CLI, accept local drive paths and read assignments from temporary files to avoid the Windows command-line limit. Fixed checks still run without an implicit shell.
+
 ## [0.3.0]
 
 ### Added

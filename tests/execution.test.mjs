@@ -185,7 +185,7 @@ test("fixed argv, bounded latest evidence and original task through failing, pas
     assert.deepEqual(verify.opts, { ...worker.opts, timeout: 7000 });
     const { evidence, ...original } = assignment(worker);
     assert.deepEqual(original, { ...task, context: "evidence", acceptance });
-    assert.doesNotMatch(worker.args.at(-1), /private|parent context|message_end/i);
+    assert.doesNotMatch(worker.file?.text ?? worker.args.at(-1), /private|parent context|message_end/i);
     if (i === 0) assert.equal(evidence, undefined);
     if (i === 1) {
       assert.equal(evidence.summary, "first");
@@ -208,6 +208,8 @@ test("known launch failures stop immediately, unlike authentication text in a ch
     [new Error("private"), /launch failed/],
     [{ ...ok, code: 1, stderr: "spawn verify ENOENT" }, /ENOENT/],
     [{ ...ok, code: 1, stderr: "Error: spawn verify EACCES" }, /EACCES/],
+    [{ ...ok, code: 1, stderr: "spawn verify EINVAL" }, /EINVAL/],
+    [{ ...ok, code: 1, stderr: "spawn verify ENAMETOOLONG" }, /ENAMETOOLONG/],
   ]) {
     const f = await fake([more, response]);
     const result = await f.loop({ ...task, check });

@@ -64,7 +64,9 @@ export async function worker(run: Run, input: Consult | Loop, latest?: Evidence,
   let dir: string | undefined;
   try {
     signal?.throwIfAborted();
-    if (Buffer.byteLength(prompt) > 64 * 1024) {
+    // CreateProcess limits the entire quoted command line to 32,767 UTF-16 units.
+    // Keep assignments off it rather than guessing how much room the flags leave.
+    if (process.platform === "win32" || Buffer.byteLength(prompt) > 64 * 1024) {
       dir = await mkdtemp(resolve(tmpdir(), "pi-leaf-"));
       const path = join(dir, "assignment.txt");
       await writeFile(path, prompt, { flag: "wx", mode: 0o600, signal });

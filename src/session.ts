@@ -1,6 +1,6 @@
 import { accessSync, constants, existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   DefaultPackageManager, getAgentDir, getPackageDir, hasTrustRequiringProjectResources,
@@ -11,13 +11,18 @@ import { Failure } from "./results.ts";
 function installation() {
   const command = process.execPath;
   const entry = process.argv[1];
-  if ((entry?.startsWith("/$bunfs/root/") && !["node", "bun"].includes(basename(command))) ||
-      (!entry && basename(command) === "pi")) {
+  const executable = basename(command);
+  const bunEntry = entry?.startsWith("/$bunfs/root/");
+  const standalone = process.platform === "win32"
+    ? executable.toLowerCase() === "pi.exe" && (!entry || bunEntry || /^B:[\\/]~BUN[\\/]/i.test(entry))
+    : (bunEntry && !["node", "bun"].includes(executable)) || (!entry && executable === "pi");
+  if (standalone) {
     return { command, prefix: [] as string[] };
   }
   if (entry) {
-    const script = realpathSync(entry);
-    const root = realpathSync(getPackageDir());
+    // Canonicalize both sides, including the drive letter and on-disk case on Windows.
+    const script = realpathSync.native(entry);
+    const root = realpathSync.native(getPackageDir());
     if (["dist/bundle/cli.js", "dist/cli.js", "src/cli.ts"].some(path => script === join(root, path))) {
       return { command, prefix: [script] };
     }
@@ -25,8 +30,18 @@ function installation() {
   throw new Failure("Cannot identify the running Pi CLI. Start this session in Pi 1.10.0 or newer.");
 }
 
-function localPath(path: string) {
-  if (path.startsWith("file://")) return fileURLToPath(path);
+export function localPath(path: string) {
+  const windows = process.platform === "win32";
+  if (path.startsWith("file://")) path = fileURLToPath(path, { windows });
+  if (windows) {
+    // Only rooted drives are unambiguous. Never interpret C:relative as C:\relative.
+    if (/^[a-z]:[\\/]/i.test(path)) return win32.resolve(path);
+    if (path.startsWith("~\\")) return join(homedir(), path.slice(2));
+    // Match Pi's Git Bash, WSL and Cygwin drive notation.
+    const drive = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(path);
+    if (drive && !path.includes("\\")) return win32.resolve(drive[1].toUpperCase() + ":/" + (drive[2] ?? ""));
+    if (/^[\\/]{2}/.test(path)) throw new Failure("Transient resources must be local paths, not network or device paths.");
+  }
   if (!path || /^[\w+.-]+:/i.test(path.trim())) {
     throw new Failure("Transient resources must be trusted local paths. Configure other sources in Pi first.");
   }

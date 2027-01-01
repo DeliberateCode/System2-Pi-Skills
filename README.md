@@ -6,7 +6,7 @@
 
 ## Load the package
 
-Use the Pi CLI with a configured model (minimum and tested Pi version **1.10.0**; target macOS/Linux). Pi loads the TypeScript extension directly. No build, extra configuration or System2 installation required.
+Use the Pi CLI with a configured model on macOS, Linux or native Windows (minimum and tested Pi version **1.10.0**). Pi loads the TypeScript extension directly. No build, extra configuration or System2 installation required.
 
 Review the source first: extensions run with your permissions. Choose one installation method below.
 
@@ -29,6 +29,16 @@ pi install /path/to/System2-Pi-Skills --local    # this project's .pi/settings.j
 ```
 
 Local paths load in place.
+
+### Native Windows
+
+Use the Windows Pi CLI with Node.js. WSL is not required. For example, from PowerShell:
+
+```powershell
+pi -e 'C:\Projects\System2-Pi-Skills'
+```
+
+Use a local drive path, not a network share or a drive-relative path like `C:work`. For loop workers, keep Pi's built-in `bash` tool enabled with a working Bash installation, such as Git for Windows. The package does not switch to PowerShell when Bash is disabled.
 
 ### After installation
 
@@ -101,6 +111,8 @@ Example `check` for the parser request:
 
 The caller fixes `command` (nonblank executable) and `args` (required string array; `[]` for none). Neither permits NUL. `timeoutSeconds` defaults to 300. Pi runs the check in the same directory without shell expansion. Specify a shell explicitly only if authorized. Review invoked scripts and tests: fixed arguments don't freeze their contents.
 
+On Windows, use an executable such as `node.exe` with `["--test","tests/parser.test.mjs"]`. The runner does not interpret shell syntax or invoke batch shims such as `npm.cmd`. If the check needs a shell, authorize the shell and its exact arguments explicitly.
+
 ## Interpret results
 
 Progress names the model at consultation or pass start; child output isn't streamed. Read `outcome` in the result text or `details`. Exit zero alone isn't enough: Pi must also return intact events, a usable final answer and a non-aborted final settlement.
@@ -131,13 +143,21 @@ Look for the selected model, attempts, summary and any blocker or diagnostic. Th
 - **Parent restrictions.** A plain `--tools` allowlist overrides `defaultTools`, `--no-tools` and `--no-builtin-tools`. A modifier-only list adjusts the defaults or starts with no built-ins under either disabling flag. Missing, excluded or visibly overridden required built-ins prevent launch. Workers can use `grep`, `find` and `ls` when they're merely off by default. A removal recorded on the current session branch blocks launch until the tool is active again. The runner also detects withdrawals of tools it saw active on that branch at session start or before a worker, but can miss unrecorded changes between checks.
 - **Trust.** Workers reuse established trust only for the same protected project, otherwise `--no-approve`. The runner saves no trust decisions. It rechecks directories, trust, whether protected resources exist and enabled filesystem extension entries before launch, not file contents or subsequent changes. Review changes before reloading. Context files can load without trust.
 - **Configuration.** Use the Pi CLI with normal provider and policy configuration. Workers support local resource paths, discovery and context restrictions, offline mode and model scope. Missing resources, inline CLI keys, transient system prompts, unknown extension flags or nonlocal transient sources can prevent dispatch. If a `No models match pattern` warning could refer to the selected model, the runner returns `failed` even if the worker answered.
-- **Finite input and output.** Worker assignments travel as JSON data in one prompt argument; envelopes over 64 KiB use a private temporary `@file` removed during cleanup. OS argument, memory and model context limits still apply. Each worker and check has a separate 16 MiB combined stdout/stderr cap; overflow fails the run. Returned assessments are shortened after 32,768 UTF-16 units, summaries and diagnostics after 2,048, check names after 256. Parent sessions can retain tool inputs and results.
+- **Finite input and output.** Worker assignments travel as JSON data. On Windows, all assignments use a temporary `@file` to avoid the command-line limit; use a private per-user temp directory because files inherit its Windows permissions. On macOS and Linux only envelopes over 64 KiB use a temporary file. The runner removes these files during cleanup. OS argument, memory and model context limits still apply. Each worker and check has a separate 16 MiB combined stdout/stderr cap; overflow fails the run. Returned assessments are shortened after 32,768 UTF-16 units, summaries and diagnostics after 2,048, check names after 256. Parent sessions can retain tool inputs and results.
 - **Cancellation.** Press `Escape` to abort in Pi. Terminating the active worker or check can take time. Keep work in the foreground: detached descendants may survive.
 - **System2.** This package does not activate workflows, replace `subagent` or advance gates. During an active workflow only the lead dispatches utilities. Specialists return to the lead; the extension rejects recognized specialist prompts. Workers must not delegate, widen scope, weaken acceptance criteria or ship. No outcome grants approval.
 
 ## Verify locally
 
-From source with `pi` on `PATH` (tested with Node 24.11.1), run without live model calls:
+From source with Node 24 and `pi` on `PATH`, run without live model calls. The tests use an offline model to exercise both tools through real Pi workers and a literal-argument executable check.
+
+If `pi` is a Windows command shim, first set `PI_CLI_JS` for the tests to the absolute JavaScript entry of your Pi installation. For example, for a global npm install in PowerShell:
+
+```powershell
+$env:PI_CLI_JS = Join-Path (npm root -g) '@earendil-works\pi-coding-agent\dist\bundle\cli.js'
+```
+
+Then run:
 
 ```sh
 npm test
@@ -146,7 +166,7 @@ node tests/load.mjs .
 
 For comparison with a trusted sibling System2 checkout, run `SYSTEM2_PI_DIR=../System2/distributions/pi npm test` and `node tests/load.mjs . ../System2/distributions/pi`. Without the variable the suite skips that comparison.
 
-**Optional live smoke:** from the package root, use a disposable directory and configured model. Expect the first `cmp` to exit 1.
+**Optional live smoke (POSIX shell with `cmp`):** from the package root, use a disposable directory and configured model. Expect the first `cmp` to exit 1.
 
 ```sh
 (

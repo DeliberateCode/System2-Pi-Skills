@@ -24,7 +24,7 @@ async function check(run: Run, spec: NonNullable<Loop["check"]>, evidence: Evide
   const { code, stdout, stderr } = await execute(run, "Check", command, [...args], timeoutSeconds);
   evidence.check.code = code;
   if (code === 1 && !stdout) {
-    const launchError = /^(?:Error: )?spawn (.+) (ENOENT|EACCES|EPERM|ENOEXEC|ENOTDIR|E2BIG|EMFILE|ENFILE)$/s.exec(stderr);
+    const launchError = /^(?:Error: )?spawn (.+) (ENOENT|EACCES|EPERM|ENOEXEC|ENOTDIR|EINVAL|ENAMETOOLONG|E2BIG|EMFILE|ENFILE)$/s.exec(stderr);
     if (launchError?.[1] === command) {
       throw new Failure(`Check could not start: ${launchError[2]}.`, stderr);
     }
@@ -34,6 +34,9 @@ async function check(run: Run, spec: NonNullable<Loop["check"]>, evidence: Evide
 }
 
 export async function loop(run: Run, input: Loop, evidence: Evidence, progress: (text: string) => void): Promise<Outcome> {
+  if (process.platform === "win32" && input.check && /\.(cmd|bat)$/i.test(input.check.command)) {
+    throw new Failure("Use a Windows executable for the fixed check. Batch files require an explicitly authorized shell.");
+  }
   const limit = input.maxPasses ?? 3;
   for (let pass = 1; pass <= limit; pass++) {
     run.signal?.throwIfAborted();
