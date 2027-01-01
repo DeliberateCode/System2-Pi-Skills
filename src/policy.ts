@@ -21,7 +21,7 @@ export function selectModel(ctx: ExtensionContext, requested?: string): Selectio
   return { provider, id, selector: `${provider}/${id}`, name: model.name };
 }
 
-function verifyModel(ctx: ExtensionContext, selection: Selection, scoped: boolean) {
+export function verifyModel(ctx: ExtensionContext, selection: Selection, scoped: boolean) {
   const { provider, id } = selection;
   const exact = (model: { provider: string; id: string }) => model.provider === provider && model.id === id;
   // Pi's named lookup is case-insensitive, and searches the whole provider catalog, not just available models.
@@ -37,6 +37,7 @@ function verifyModel(ctx: ExtensionContext, selection: Selection, scoped: boolea
   if ((scoped || ctx.scopedModels.length) && !ctx.scopedModels.some(entry => exact(entry.model))) {
     throw new Failure("Selected model is outside the session's configured model scope.");
   }
+  return matches[0];
 }
 
 const defaultOff = ["grep", "find", "ls"];

@@ -33,6 +33,8 @@ function localPath(path: string) {
   return path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(path);
 }
 
+export const evidenceFlag = "system2-evidence-only";
+
 function controls() {
   const options: string[] = [];
   for (let i = 2; i < process.argv.length && process.argv[i] !== "--"; i++) {
@@ -40,8 +42,16 @@ function controls() {
     else options.push(process.argv[i]);
   }
   const args = parseArgs(options);
-  if (args.apiKey !== undefined || args.systemPrompt !== undefined || args.appendSystemPrompt ||
-      args.unknownFlags.size || args.diagnostics.some(d => d.type === "error")) {
+  // Pi coerces even --flag=false to true for boolean extensions. Accept one
+  // bare launch flag only, never an argument value or a repeated override.
+  const evidenceOnly = args.unknownFlags.get(evidenceFlag) === true &&
+    options.filter(arg => arg.split("=", 1)[0] === "--" + evidenceFlag).length === 1;
+  if (evidenceOnly) args.unknownFlags.delete(evidenceFlag);
+  const transient = args.systemPrompt !== undefined || args.appendSystemPrompt;
+  const ambiguous = options.filter(arg => arg === "--system-prompt" || arg === "--append-system-prompt").length > 1 ||
+    options.filter(arg => arg === "--mode").length > 1;
+  if (args.apiKey !== undefined || args.unknownFlags.size || args.diagnostics.some(d => d.type === "error") ||
+      (evidenceOnly ? ambiguous : transient)) {
     throw new Failure("Cannot reproduce transient CLI keys, system prompts or extension flags. Use normal Pi configuration.");
   }
   const flags: string[] = [];
@@ -64,7 +74,7 @@ function controls() {
     }
   }
   return {
-    flags, extensions, resources, noExtensions: args.noExtensions, denied: args.projectTrustOverride === false,
+    evidenceOnly, flags, extensions, resources, noExtensions: args.noExtensions, denied: args.projectTrustOverride === false,
     noTools: args.noTools || args.noBuiltinTools, tools: args.tools, excluded: args.excludeTools ?? [],
     scoped: !!args.models?.length,
   };
@@ -81,7 +91,12 @@ function location(ctx: ExtensionContext) {
 }
 
 type Baseline = ReturnType<typeof location> & ReturnType<typeof controls> & ReturnType<typeof installation>;
-export type Session = Baseline & { entries: string; observedInspection: Map<string | null, string[]> };
+export type Session = Baseline & {
+  lifetime: AbortController;
+  mode: ExtensionContext["mode"];
+  entries: string;
+  observedInspection: Map<string | null, string[]>;
+};
 
 async function inventory(base: Baseline) {
   const { cwd, agentDir, trusted, gated, extensions } = base;
@@ -116,7 +131,7 @@ export async function capture(ctx: ExtensionContext, observedInspection: Session
   }
   const base = { ...location(ctx), ...installation(), ...controls() };
   if (base.denied && base.trusted) throw new Failure("Pi trust conflicts with --no-approve. Start a fresh session.");
-  return { ...base, observedInspection, entries: await inventory(base) };
+  return { ...base, mode: ctx.mode, lifetime: new AbortController(), observedInspection, entries: await inventory(base) };
 }
 
 export async function revalidate(ctx: ExtensionContext, base: Session) {

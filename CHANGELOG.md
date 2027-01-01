@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.0]
+
+### Added
+
+- `/skill:consult` now supports confirmed, tool-free assessments of supplied evidence. Checkout inspection remains the default. RPC and transient-prompt sessions require explicit launch authorization for evidence mode.
+
 ## [0.2.0]
 
 ### Removed
